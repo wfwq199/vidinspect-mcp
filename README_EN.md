@@ -20,7 +20,7 @@ Follow the AI setup guide at https://github.com/wfwq199/vidinspect-mcp/blob/main
 - **Gemini analysis** requires a key but no domain. It can combine visuals, speech, tone and music in a report. Available models and free quotas depend on your project.
 - **Remote access** is independent of Gemini. A stable HTTPS endpoint and authentication are needed for the remote setup described here, including ChatGPT.
 
-**For the installing agent** — Follow the checklist even if the user only sends the repository URL and asks for installation. Frame extraction is the first check. Explain what works and what remains, then offer the next steps without asking the user to find another prompt. If they explicitly want local frames only, stop after verification. [Manual installation](#get-the-source-and-dependencies)
+**For the installing agent** — Follow the checklist even if the user only sends the repository URL and asks for installation. Frame extraction is the first check. Explain what works and what remains, then offer the next steps without asking the user to find another prompt. If they explicitly want local frames only, go straight to the usage example after verification. [Manual installation](#get-the-source-and-dependencies)
 
 <details>
 <summary>Agent checklist (no need to copy)</summary>
@@ -29,26 +29,34 @@ Follow the AI setup guide at https://github.com/wfwq199/vidinspect-mcp/blob/main
 2. **Configure locally.** Follow the [installation steps](#get-the-source-and-dependencies) for Python, FFmpeg, ffprobe and `mcp/.venv`. On Windows, check Tkinter, configure [Manager](#windows-manager) and create a desktop shortcut to `manager/start-manager.cmd`. If the client supports local MCP, back up its settings and [add vidinspect](#connect-a-local-mcp-client) using absolute paths. Keep other servers intact.
 3. **Verify frames.** Run `vidinspect-check --strict`. Use FFmpeg to create a six-second clip in a separate directory with changing visuals and a tone. Add a short phrase using local speech synthesis if available. Avoid private videos. In the client, call `check_environment`, then `zoom_in_frames` with `pad_sec=0`. Verify a grid of four frames from the first five seconds. For Manager alone, use 关键帧 (Keyframes).
 4. **If a reload is needed**, explain how to reload or restart. An SDK check can verify the server while the client remains unverified. Replace the placeholder with the actual path and give the user this sentence for a new chat:
-   > I've restarted. Continue the setup at https://github.com/wfwq199/vidinspect-mcp/blob/main/README_EN.md using VidInspect's check_environment and zoom_in_frames on “〈absolute path to test clip〉”, then help me decide whether to add Gemini and remote access.
+   > I've restarted. Continue the setup at https://github.com/wfwq199/vidinspect-mcp/blob/main/README_EN.md. Run VidInspect's `check_environment`, then test `zoom_in_frames` on `<absolute path to test clip>`. Help me decide whether to add Gemini and remote access.
 5. **Offer analysis.** Report the installation path, launch steps, test clip path and verified results. If only frames were tested, say audiovisual understanding is unverified. Ask “Do you want to analyze speech without subtitles, music and visuals together? I can help set up Gemini Free or keep just the local tools.” If accepted, follow the Gemini section below. Otherwise skip it. Check existing settings first and preserve keys and project defaults.
-6. **Confirm where to use it.** If the user hasn't said, ask “Will you use it only on this computer, or also remotely from ChatGPT?” Stop for local use. Follow the remote guide below only if requested. Remote access also works with the local engine. Skip questions already answered.
+6. **Confirm where to use it.** If the user hasn't said, ask “Will you use it only on this computer, or also remotely from ChatGPT?” Remote access also works with the local engine. Follow the remote guide below only if requested. Skip questions already answered.
+
+**Finish with one example the user can try.** Choose one that matches what you verified and fill in the actual test clip path. For Manager alone, show the equivalent steps in the app.
+
+- Local frames verified — “Extract four frames from the first five seconds of `<absolute path to test clip>` with `pad_sec=0` and describe what changes. Don't call Gemini.”
+- Gemini verified — “Read the saved report for `<absolute path to test clip>` and describe how the visuals and sound change over time. Don't submit a new analysis.”
 
 </details>
 
 <details>
 <summary><strong>Set up Gemini Free</strong> (also available after installation)</summary>
 
-For audiovisual analysis, send the prompt below. Manage keys in [Google AI Studio](https://aistudio.google.com/apikey) and [check project billing](https://ai.google.dev/gemini-api/docs/billing). Selecting the Free profile alone does not guarantee free usage.
+For audiovisual analysis, send the prompt below. Find the key's project in [Google AI Studio](https://aistudio.google.com/apikey), then check its [billing status](https://docs.cloud.google.com/billing/docs/how-to/verify-billing-enabled) and [model limits](https://aistudio.google.com/rate-limit). Selecting Free in VidInspect alone does not guarantee free usage.
 
 ~~~text
 Help me configure Gemini Free for VidInspect MCP. Preserve other settings.
-Confirm billing is off and the model has a free quota. Stop before requests if billing is on or uncertain.
+Help me find the key's project on the API Keys page in Google AI Studio and confirm its Free Tier.
+Check that billing is off for that project in Google Cloud Billing. Check the model's free quota
+under Rate limits in AI Studio. If billing is on or any check is inconclusive, stop before sending requests.
 Guide me through selecting free in Windows Manager under 模型与 API (Models and API)
 or setting GEMINI_API_KEY_FREE in mcp/.env. Never request or display keys or full settings in chat.
 Explain that key validation contacts Google and analysis uploads the test clip.
-Wait for my consent before either action. Reload as needed. Use Free only and keep Paid off.
+Wait for my consent before either action. Reload as needed. Use Free for this test and preserve the defaults.
 If needed, generate a six-second clip with changing visuals, a tone and local synthetic speech if available.
 Submit it once using inspect_video with engine=gemini and api_profile=free.
+If Manager defaults to Paid, include free_override_authorized=true only after I explicitly choose Free for this test.
 For Manager alone, submit once through the free profile instead. Follow the original task ID until it finishes.
 Compare the report with the visual changes, tone and any spoken words. If no speech, mark dialogue untested.
 Distinguish a cache hit, key validation and a newly generated report.

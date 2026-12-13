@@ -20,7 +20,7 @@
 - **Gemini 音视频分析**需要密钥，无需域名。适合结合画面、对白、语气和音乐生成报告。可用模型和免费额度取决于你的项目。
 - **远程访问**与 Gemini 分开选择。只有从 ChatGPT 等客户端远程连接时，才需要按本指南准备稳定的 HTTPS 地址与认证。
 
-**给安装助手**　只收到链接和“帮我安装”也按下方清单执行。取帧只是基础验证。通过后说明能做什么、还缺什么，主动询问是否需要 Gemini 和远程接入，不让用户再找提示词。用户已明确只需本机取帧时，验证完成即可结束。[手动安装](#获取源码和依赖)
+**给安装助手**　只收到链接和“帮我安装”也按下方清单执行。取帧只是基础验证。通过后说明能做什么、还缺什么，主动询问是否需要 Gemini 和远程接入，不让用户再找提示词。用户已明确只需本机取帧时，验证后直接给出用法示例即可。[手动安装](#获取源码和依赖)
 
 <details>
 <summary>安装助手清单（用户无需复制）</summary>
@@ -29,25 +29,33 @@
 2. **配置本机。** 按[安装步骤](#获取源码和依赖)补齐 Python、FFmpeg 和 ffprobe，在 `mcp/.venv` 安装依赖。Windows 上检查 Tkinter，配置[管理器](#windows-管理器)，为 `manager/start-manager.cmd` 创建桌面快捷方式。若客户端支持本机 MCP，备份配置后按[接入示例](#接入本机-mcp-客户端)用绝对路径添加 `vidinspect`，保留其他服务。
 3. **验证取帧。** 运行 `vidinspect-check --strict`。用 FFmpeg 在独立目录生成 6 秒测试视频，包含画面变化和提示音，可用时加一句本地合成语音。不要读取私人视频。通过客户端调用 `check_environment`，再用 `zoom_in_frames` 从前 5 秒取 4 帧，设 `pad_sec=0`，确认收到拼图。仅用管理器时，在“关键帧”中验证取帧。
 4. **需要重载时。** 说明如何重载或重启。可以用本地 SDK 预检，但仍要标明客户端待验证。把下面的占位符换成实际路径，给用户一句可直接复制到新对话的话：
-   > 我已重启，请按 https://github.com/wfwq199/vidinspect-mcp 的 AI 安装引导继续，用 VidInspect 的 check_environment 和 zoom_in_frames 验证“〈测试视频绝对路径〉”，再帮我确认是否需要 Gemini 和远程接入。
+   > 我已重启，请按 https://github.com/wfwq199/vidinspect-mcp 的 AI 安装引导继续，先用 VidInspect 的 `check_environment` 检查环境，再用 `zoom_in_frames` 验证 `<测试视频绝对路径>`，然后帮我确认是否需要 Gemini 和远程接入。
 5. **主动引导。** 报告安装位置、启动方式、测试视频路径和实际验证结果。若只测了取帧，明确说明尚未验证音视频理解。询问：“需要听懂无字幕对白、分析音乐和画面吗？我可以继续帮你配置 Gemini Free，也可以先用本机功能。”同意就直接按下方 Gemini 步骤继续，拒绝则跳过。已有配置时先确认现状，勿覆盖密钥或默认项目。
-6. **确认使用位置。** 若用户未说明，询问“只在这台电脑用，还是也想从 ChatGPT 远程访问？”选择本机就结束。需要远程时再按下方远程指南操作。即使跳过 Gemini 也能选择远程。不要重复询问已有答案的问题。
+6. **确认使用位置。** 若用户未说明，询问“只在这台电脑用，还是也想从 ChatGPT 远程访问？”即使跳过 Gemini 也能选择远程。仅在用户需要时按下方远程指南操作，不重复询问已有答案的问题。
+
+**装好后给一句能直接试的用法。** 根据实际验证结果，把测试视频路径填进示例。仅用管理器时，给出对应的界面操作。
+
+- 本机取帧已通过：“请从 `<测试视频绝对路径>` 的前 5 秒取 4 帧（`pad_sec=0`），描述画面变化，不调用 Gemini。”
+- Gemini 已验证：“请读取 `<测试视频绝对路径>` 已生成的报告，按时间线讲讲画面和声音有什么变化，不重新提交分析。”
 
 </details>
 
 <details>
 <summary><strong>按需配置 Gemini Free</strong>（已安装的用户也可单独使用）</summary>
 
-需要音视频理解时，把下面这段发给助手。密钥可在 [Google AI Studio](https://aistudio.google.com/apikey) 管理。[核对项目计费状态](https://ai.google.dev/gemini-api/docs/billing)，选择 Free 配置本身不能保证免费。
+需要音视频理解时，把下面这段发给助手。在 [Google AI Studio](https://aistudio.google.com/apikey) 找到密钥所属项目，核对[当前计费状态](https://docs.cloud.google.com/billing/docs/how-to/verify-billing-enabled)和[模型额度](https://aistudio.google.com/rate-limit)。在 VidInspect 中选择 Free 本身不能保证免费。
 
 ~~~text
 请帮我配置 VidInspect MCP 的 Gemini Free，保留其他设置。
-先确认项目未启用计费且所选模型有免费额度。已启用计费或无法确认时停下，不发请求。
+请带我在 Google AI Studio 的 API Keys 页找到密钥所属项目，确认当前处于免费层级。
+到 Google Cloud 的“结算”页核对该项目未启用计费，再到 AI Studio 的 Rate limits 页查看所选模型的免费额度。
+若已启用计费或无法确认，暂停 Gemini 验证，不发请求。
 指导我自己在 Windows 管理器“模型与 API”中选 free，或在 mcp/.env 填写 GEMINI_API_KEY_FREE。
 不要在聊天中索取或显示密钥、完整配置。先说明验证会联络 Google，分析会上传测试片段，
-征得我同意后再验证密钥或发送素材。按需重载配置，确认本次使用 Free，不启用 Paid。
+征得我同意后再验证密钥或发送素材。按需重载配置，本次只用 Free，保留默认设置。
 若没有测试视频，先生成 6 秒画面变化且带提示音的合成片段，尽量加入本地合成语音。
 只提交一次测试视频，用 inspect_video 指定 engine=gemini 和 api_profile=free。
+若 Manager 默认使用 Paid，仅在我明确同意本次使用 Free 后，才同时传 free_override_authorized=true。
 仅用管理器时改在界面选择 free 并提交一次。若任务未完成，用原任务 ID 查询到结束，不重复提交。
 核对报告与画面变化、提示音和实际语音。没有语音就标明对白未验证。
 区分缓存命中、密钥验证和新报告生成。失败时说明原因，不自动重试或切换 Paid。
