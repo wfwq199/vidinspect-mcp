@@ -11,7 +11,7 @@ body:
     id: environment
     attributes:
       label: Version, OS, Python and MCP client · 版本、系统、Python 与客户端
-      placeholder: "1.0.0 / Windows / Python 3.12 / STDIO"
+      placeholder: "1.0.1 / Windows / Python 3.12 / STDIO"
     validations:
       required: true
   - type: textarea

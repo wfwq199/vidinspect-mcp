@@ -80,7 +80,8 @@ def administer(config, operation, payload):
             save_profile_key(config, payload["profile"], payload["key"])
         elif operation == "model-test-key":
             test_profile_key(service.gemini_admin().credentials.get(payload["profile"]))
-            return {"state": "密钥通过 Models API 验证", "profile": payload["profile"]}
+            return {"state": f"{payload['profile'].title()} 密钥可读取模型列表，未验证生成权限或配额。",
+                    "profile": payload["profile"]}
         elif operation == "model-check":
             profile = service.gemini_admin().credentials.get(payload["profile"])
             if profile is None:
@@ -91,7 +92,7 @@ def administer(config, operation, payload):
                     client.models.get(model=model)
             except Exception as exc:
                 raise OperationError(redact_error(str(exc), profile.key) or type(exc).__name__) from None
-            return {"state": f"{model} 可通过 {profile.name} 的 Models API 读取"}
+            return {"state": f"{profile.name.title()} · {model} 已查到模型信息，未验证调用权限或配额。"}
         elif operation == "model-default":
             profile = payload["profile"]
             if profile not in PROFILE_KEYS:

@@ -13,11 +13,17 @@ HTTP_EVENT = re.compile(r'"(GET|POST|DELETE|OPTIONS|HEAD) [^"]+ HTTP/[\d.]+" (\d
 
 
 DIAGNOSTIC_PREFIX = "GEMINI_DIAGNOSTIC "
+CACHE_PREFIX = "VIDEO_CACHE_DIAGNOSTIC "
+CACHE_OPERATIONS = {
+    "access": "访问", "account": "账户检查", "staging": "暂存", "open_staged": "打开暂存文件",
+    "set_permissions": "设置权限", "unsafe_file": "文件安全检查", "read": "读取",
+    "rename": "重命名", "cleanup": "清理", "rollback": "回滚",
+}
 STAGES = frozenset("""
 client_init files_upload files_poll files_delete client_close generate_content usage_ledger
 source_validation redirect_validation metadata_fetch media_download media_probe model_selection
 frame_extraction report_save report_render timestamp_validation timeline_validation tool_execution
-cache_identity cache_lookup segment_plan media_processing input_validation frame_sampling
+cache_identity cache_lookup media_cache segment_plan media_processing input_validation frame_sampling
 """.split())
 GOOGLE_STATUSES = frozenset("""
 CANCELLED UNKNOWN INVALID_ARGUMENT DEADLINE_EXCEEDED NOT_FOUND ALREADY_EXISTS PERMISSION_DENIED
@@ -141,8 +147,52 @@ def timing_event(line):
         return None
 
 
+def cache_fields(line):
+    """Only cache operation names, native error codes and correlation IDs may reach the log."""
+    if len(line) > 4096:
+        return None
+    try:
+        row = json.loads(line[len(CACHE_PREFIX):])
+        reason, event_id = row["reason"], row["diagnostic_id"]
+        if row["stage"] != "media_cache" or reason not in CACHE_OPERATIONS:
+            return None
+        if event_id is None:
+            if reason not in ("cleanup", "rollback"):
+                return None
+        elif not re.fullmatch(r"[0-9a-f]{32}", event_id):
+            return None
+        fields = dict(stage="media_cache", reason=reason, diagnostic_id=event_id)
+        for key in ("winerror", "errno"):
+            value = row.get(key)
+            if value is not None and not (type(value) is int and 0 <= value <= 0xffffffff):
+                return None
+            fields[key] = value
+        return fields
+    except (ValueError, TypeError, KeyError, RecursionError):
+        return None
+
+
+def cache_summary(fields):
+    parts = [f"视频缓存{CACHE_OPERATIONS[fields['reason']]}失败"]
+    code = fields["winerror"]
+    if code in (32, 33):
+        parts.append("文件被占用")
+    elif code == 5 or (code is None and fields["errno"] == 13):
+        parts.append("权限不足")
+    if code is not None:
+        parts.append(f"WinError {code}")
+    elif fields["errno"] is not None:
+        parts.append(f"errno {fields['errno']}")
+    if fields["diagnostic_id"]:
+        parts.append(fields["diagnostic_id"])
+    return " · ".join(parts)
+
+
 def child_event(component: str, line: str) -> str | None:
     """Understand common events without copying raw lines, HTTP URLs or error bodies."""
+    if component == "mcp" and line.startswith(CACHE_PREFIX):
+        fields = cache_fields(line)
+        return CACHE_PREFIX + json.dumps(fields, separators=(",", ":")) if fields else None
     if component == "mcp" and line.startswith("VIDEO_MEDIA_DIAGNOSTIC "):
         try:
             if len(line) > 500000:
@@ -215,6 +265,11 @@ def latest_problem(data_dir: Path) -> str:
                     message = record["event"]
                     if diagnostic := record.get("diagnostic"):
                         message = diagnostic_summary(diagnostic)
+                    if message.startswith(CACHE_PREFIX):
+                        fields = cache_fields(message)
+                        if not fields:
+                            continue
+                        message = cache_summary(fields)
                     if message.startswith("VIDEO_MEDIA_DIAGNOSTIC ") or any(word in message for word in ("失败", "错误", "已占用", "进程退出", "已有监听者")):
                         recent.append((record["time"], message))
                         break

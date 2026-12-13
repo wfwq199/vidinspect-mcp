@@ -454,17 +454,26 @@ class TestDualEngineServiceAndMCPProtocol(unittest.TestCase):
                         self.assertFalse(environment.is_error)
                         self.assertTrue(json.loads(environment.content[0].text)["engines_ready"]["stdio"])
 
-                        from conftest import await_analysis
-                        is_error, report = await await_analysis(client.call_tool, {
+                        from conftest import task_outcome
+                        reply = await client.call_tool("inspect_video", {
                             "source": str(video), "engine": "local", "detail": "balanced",
                         })
-                        self.assertFalse(is_error)
+                        self.assertFalse(reply.is_error)
+                        report = json.loads(reply.content[0].text)
+                        if report["status"] in ("queued", "running"):
+                            task_id = report["task_id"]
+                            report = await task_outcome(client.call_tool, task_id)
+                            self.assertEqual(report["task_id"], task_id)
+                        else:
+                            self.assertNotIn("task_id", report)
                         self.assertEqual(report["status"], "completed")
                         self.assertEqual(report["effective_analysis"]["analysis_method"], "local")
                         self.assertNotIn("grid_images", report)
-                        self.assertNotIn("task_id", report)
                         md = (tmp_dir / "cache" / report["cache_key"] / "report.md").read_text(encoding="utf-8")
-                        self.assertEqual(report["markdown"], md)
+                        if "task_id" in report:
+                            self.assertNotIn("markdown", report)  # Progress returns a compact receipt.
+                        else:
+                            self.assertEqual(report["markdown"], md)
                         self.assertIn("Intro to video MCP", md)
                         self.assertIn("Audio Energy & Dynamic Events", md)
                         self.assertFalse(list((tmp_dir / "cache" / report["cache_key"]).rglob("*.png")))

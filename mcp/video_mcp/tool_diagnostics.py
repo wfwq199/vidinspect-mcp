@@ -227,12 +227,13 @@ def outbound_hint(exc, *, chinese=False):
 
 
 def tool_error(exc, source=None):
+    from .adaptive import SamplingError
     from .analysis_preferences import PreferencesError
     from .gemini_files import FileProcessingFailed, FileProcessingTimeout
     from .gemini_profiles import ModelOverrideAuthorizationRequired, PaidAuthorizationRequired, ProfileError
     from .processes import MediaCommandTimeout
     from .security import OutboundTargetDenied
-    from .url_fetcher import MediaAccessContextRequired, MediaHTTPForbidden
+    from .url_fetcher import MediaAccessContextRequired, MediaCacheAccessDenied, MediaHTTPForbidden
 
     location = failure_stage(exc)
     event_id = failure_id(exc)
@@ -271,6 +272,14 @@ def tool_error(exc, source=None):
     elif isinstance(exc, ProfileError):
         code, message = "GEMINI_PROFILE_ERROR", str(exc)
         action = "Check the selected Free or Paid Profile and model settings using the diagnostic ID."
+    elif isinstance(exc, MediaCacheAccessDenied) and exc.busy:
+        code, message = "MEDIA_CACHE_ACCESS_DENIED", "The cached video is in use."
+        action = ("Close applications holding this file and try again manually. "
+                  "Do not change permissions, retry automatically or switch API profiles.")
+    elif isinstance(exc, MediaCacheAccessDenied):
+        code, message = "MEDIA_CACHE_ACCESS_DENIED", "The service cannot read or save the cached video."
+        action = ("Check the service account and permissions for this video. Keep the original file. "
+                  "Do not retry automatically or switch API profiles.")
     elif isinstance(exc, MediaCommandTimeout):
         code, message = "MEDIA_COMMAND_TIMEOUT", str(exc)
         action = "Check the media and local process logs before retrying."
@@ -314,6 +323,12 @@ def tool_error(exc, source=None):
     elif isinstance(exc, ZoomCountError):
         code, message = "INVALID_ARGUMENT", str(exc)
         action = "Use a count within the limit for the selected image layout."
+    elif location == "media_processing" and isinstance(exc, SamplingError):
+        code, message = "MEDIA_PROCESSING_FAILED", "FFmpeg could not prepare the video segment."
+        action = "Check FFmpeg, the source video and available disk space before trying again."
+    elif location == "frame_sampling" and isinstance(exc, SamplingError):
+        code, message = "FRAME_SAMPLING_FAILED", "FFmpeg could not sample the video."
+        action = "Check that the input is readable and FFmpeg can decode the selected interval."
     elif isinstance(exc, ValueError):
         code, message = "INVALID_ARGUMENT", str(exc)
         action = "Check the source, time range and analysis parameters."

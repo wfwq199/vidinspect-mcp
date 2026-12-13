@@ -60,6 +60,17 @@ def styles(root):
                   selectbackground=[("!focus", WHITE)], selectforeground=[("!focus", INK)])
     theme.map("TCheckbutton", background=[("active", WHITE)], indicatorbackground=[("selected", BLUE)],
               indicatorforeground=[("selected", WHITE)])
+    # Clam draws an X for selection. Keep its layout and use the Windows check mark.
+    indicator = "Profile.Checkbutton.indicator"
+    native = "vista" if "vista" in theme.theme_names() else "winnative"
+    if native in theme.theme_names():
+        if indicator not in theme.element_names():
+            theme.element_create(indicator, "from", native, "Checkbutton.indicator")
+        layout = theme.layout("TCheckbutton")
+        children = layout[0][1]["children"]
+        children[0] = (indicator, children[0][1])
+        theme.layout("TCheckbutton", layout)
+        theme.layout("Profile.TCheckbutton", layout)
     theme.configure("Treeview", fieldbackground=WHITE, rowheight=font.Font(root, font=base).metrics("linespace")+14)
     theme.configure("Treeview.Heading", background=CANVAS, foreground=MUTED, padding=(6, 7), relief="flat")
     theme.map("Treeview", background=[("selected", TINT)], foreground=[("selected", BLUE)])

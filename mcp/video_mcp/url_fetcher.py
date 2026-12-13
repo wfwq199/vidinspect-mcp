@@ -8,15 +8,19 @@ during the actual download phase without relying on unsupported yt-dlp CLI flags
 from __future__ import annotations
 
 import json
+import os
+import stat
 import re
 import subprocess
-from tempfile import TemporaryDirectory
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
 from .cache import build_cache_key, operation_lock
+from .media_storage import (
+    MediaCacheAccessDenied, publish_file, readable_media, secure_staged_file, staging_directory,
+)
 from .tool_diagnostics import log_media_failure, stage
 from .media import CommandRunner, default_command_runner
 from .models import VideoMetadata
@@ -158,8 +162,20 @@ def fetch_url_metadata_and_subtitles(
 def completed_media(directory: Path) -> Path | None:
     for suffix in (".mp4", ".webm", ".mkv", ".mov", ".m4v", ".avi", ".flv", ".ts", ".3gp", ".ogv"):
         path = directory / ("video_low" + suffix)
-        if path.is_file() and path.stat().st_size:
-            return path
+        try:
+            info = path.lstat()
+            if not stat.S_ISREG(info.st_mode) or (
+                os.name == "nt" and info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            ):
+                raise MediaCacheAccessDenied("unsafe_file")
+            if readable_media(path):
+                return path
+        except FileNotFoundError:
+            continue
+        except MediaCacheAccessDenied:
+            raise
+        except PermissionError as exc:
+            raise MediaCacheAccessDenied("read", exc) from None
     return None
 
 
@@ -198,14 +214,17 @@ def download_video(
         with operation_lock(work_dir):
             if cached := completed_media(work_dir):
                 return cached
-            with TemporaryDirectory(dir=work_dir) as tmp:
+            with staging_directory(work_dir) as tmp:
                 staged = Path(tmp) / target_path.name
                 proc, blocked = _run_ytdlp_with_ssrf_guard(_build_cmd, runner=runner)
                 _raise_if_ytdlp_failed(proc, "video download", blocked_targets=blocked)
                 completed = completed_media(Path(tmp))
                 if completed is None:
                     raise FileNotFoundError("The downloader produced no completed video.")
-                return completed.replace(work_dir / completed.name)
+                secure_staged_file(completed)
+                return publish_file(completed, work_dir / completed.name)
+    except MediaCacheAccessDenied:
+        raise
     except Exception as exc:
         log_media_failure(exc, url, proc)
         raise

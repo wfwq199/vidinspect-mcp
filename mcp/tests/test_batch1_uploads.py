@@ -79,3 +79,19 @@ def test_t07_raw_stream_once(tmp_path):
     uploads, uid, status, data = upload(tmp_path, [VIDEO[:13], VIDEO[13:]], length=len(VIDEO), raw=True)
     assert status == 200 and data["sha256"] == hashlib.sha256(VIDEO).hexdigest()
     assert uploads.resolve_upload_source("upload:" + uid).read_bytes() == VIDEO
+
+
+def test_upload_storage_error_is_private_and_ticket_stays_pending(tmp_path, monkeypatch, capsys):
+    from video_mcp import media_storage, uploads
+
+    def fail(path):
+        if path.name == "meta.json":
+            raise media_storage.MediaCacheAccessDenied("set_permissions", PermissionError("private-path"))
+
+    monkeypatch.setattr(uploads, "secure_staged_file", fail)
+    manager, uid, status, result = upload(tmp_path, [BODY])
+    assert status == 500 and result["error"] == "upload_storage_failed"
+    assert manager.get_status(uid)["status"] == "pending"
+    assert not (manager._entry_dir(uid) / "clip.mp4").exists()
+    log = capsys.readouterr().err
+    assert result["diagnostic_id"] in log and "private-path" not in log + str(result)

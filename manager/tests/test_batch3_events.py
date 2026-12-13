@@ -58,3 +58,51 @@ def test_t27_windows_reader_holds_log(tmp_path, monkeypatch):
     events.emit(tmp_path, "mcp", "after close")
     assert b"while open" in previous.read_bytes() and b"after close" in active.read_bytes()
     print("T27 Windows sharing violation isolated, rotation after close OK")
+
+
+def test_cache_diagnostic_reaches_both_logs_and_overview(tmp_path, capsys):
+    from video_manager.events import latest_problem
+    from video_mcp.media_storage import MediaCacheAccessDenied
+
+    error = PermissionError("private-file")
+    error.winerror = 32
+    exc = MediaCacheAccessDenied("rename", error)
+    line = capsys.readouterr().err
+    event_id = exc.video_diagnostic_id
+    timing = "VIDEO_TIMING " + json.dumps(dict(tool="zoom_in_frames", outcome="error",
+        diagnostic_id=event_id, failed_stage="media_cache", elapsed_sec=1, stages_sec={"media_cache": 0.1}))
+    for target in ("mcp", "analysis"):
+        root = tmp_path / target
+        log_child(root, "mcp", line, destination=target)
+        log_child(root, "mcp", timing, destination=target)
+        data = (root / "logs" / f"{target}.log").read_text("utf8")
+        cache, trace = (json.loads(row)["event"] for row in data.splitlines())
+        assert cache.startswith("VIDEO_CACHE_DIAGNOSTIC ")
+        assert json.loads(cache.split(" ", 1)[1]) == json.loads(line.split(" ", 1)[1])
+        assert "failed_stage=media_cache" in trace and "media_cache=0.1000" in trace
+        summary = latest_problem(root)
+        assert "占用" in summary and "32" in summary and event_id in summary
+        assert "private-file" not in data + summary
+
+
+def test_cache_event_validation_and_cleanup(tmp_path):
+    from video_manager.events import latest_problem
+
+    prefix = "VIDEO_CACHE_DIAGNOSTIC "
+    row = dict(stage="media_cache", reason="read", diagnostic_id="a"*32, winerror=5, errno=13)
+    for change in (dict(stage="other"), dict(reason="private"), dict(reason=[]),
+                   dict(diagnostic_id="bad"), dict(diagnostic_id=None),
+                   dict(winerror=True), dict(errno="private"), dict(errno=-1)):
+        assert child_event("mcp", prefix + json.dumps(row | change)) is None
+    assert child_event("mcp", prefix + "{") is None
+    assert child_event("tunnel", prefix + json.dumps(row)) is None
+    for reason, title in (("read", "读取"), ("cleanup", "清理"), ("rollback", "回滚")):
+        root = tmp_path / reason
+        entry = dict(row, reason=reason, path="private-file", url="private-url")
+        if reason != "read":
+            entry["diagnostic_id"] = None
+        log_child(root, "mcp", prefix + json.dumps(entry))
+        data = (root / "logs" / "mcp.log").read_text("utf8")
+        summary = latest_problem(root)
+        assert title in summary and "权限" in summary and "private" not in data + summary
+        assert ("a"*32 in summary) == (reason == "read")

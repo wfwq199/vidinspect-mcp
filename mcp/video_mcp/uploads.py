@@ -22,9 +22,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from tempfile import TemporaryDirectory
-
 from .cache import file_lock
+from .media_storage import publish_file, remove_partial, secure_staged_file, staging_directory
 
 UPLOAD_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 UPLOAD_REF_PREFIX = "upload:"
@@ -275,18 +274,22 @@ class UploadManager:
                 filename=name, stored_relpath=name, size_bytes=size, sha256=sha256,
                 subtitle_relpath=subtitle_name,
             )
+            metadata = video.parent / "meta.json"
+            metadata.write_text(json.dumps(asdict(record), ensure_ascii=False, indent=2), encoding="utf-8")
+            files = [(video, entry_dir / name)]
+            if subtitle_name:
+                files.append((subtitle, entry_dir / subtitle_name))
+            # Validate all files before publishing any. Metadata consumes the ticket last.
+            files.append((metadata, self._meta_path(upload_id)))
+            for source, _ in files:
+                secure_staged_file(source)
             saved = []
             try:
-                saved.append(video.replace(entry_dir / name))
-                if subtitle_name:
-                    saved.append(subtitle.replace(entry_dir / subtitle_name))
-                metadata = self._meta_path(upload_id)
-                tmp = video.parent / "meta.json"
-                tmp.write_text(json.dumps(asdict(record), ensure_ascii=False, indent=2), encoding="utf-8")
-                tmp.replace(metadata)
+                for source, target in files:
+                    saved.append(publish_file(source, target))
             except OSError:
                 for path in saved:
-                    path.unlink(missing_ok=True)
+                    remove_partial(path)
                 raise
             return record
 
@@ -306,7 +309,7 @@ class UploadManager:
 
         entry_dir = self._entry_dir(upload_id)
         entry_dir.mkdir(parents=True, exist_ok=True)
-        with TemporaryDirectory(prefix=".upload-", dir=entry_dir) as scratch:
+        with staging_directory(entry_dir, prefix=".upload-") as scratch:
             tmp_video = Path(scratch) / "video"
             hasher = hashlib.sha256()
             total = 0
@@ -353,7 +356,7 @@ class UploadManager:
 
         entry_dir = self._entry_dir(upload_id)
         entry_dir.mkdir(parents=True, exist_ok=True)
-        with TemporaryDirectory(prefix=".upload-", dir=entry_dir) as scratch:
+        with staging_directory(entry_dir, prefix=".upload-") as scratch:
             tmp_video = Path(scratch) / "video"
             tmp_sub = Path(scratch) / "subtitle"
             video_name = ""

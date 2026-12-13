@@ -100,7 +100,8 @@ def is_listening(port: int) -> bool:
 def supervise(config: Config, component: str) -> int:
     port = config.port if component == "mcp" else config.tunnel_metrics_port
     if is_listening(port):
-        emit(config.data_dir, component, f"端口 {port} 已有监听者，启动退出")
+        field = "port" if component == "mcp" else "tunnel_metrics_port"
+        emit(config.data_dir, component, f"端口 {port} 已被占用，未启动。请检查临时进程或 manager.json 的 {field}。")
         return 1
     try:
         command = config.command(component)

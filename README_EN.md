@@ -60,7 +60,8 @@ If Manager defaults to Paid, include free_override_authorized=true only after I 
 For Manager alone, submit once through the free profile instead. Follow the original task ID until it finishes.
 Compare the report with the visual changes, tone and any spoken words. If no speech, mark dialogue untested.
 Distinguish a cache hit, key validation and a newly generated report.
-Explain failures without retrying or switching to Paid.
+Explain failures without retrying, switching models or using Paid automatically.
+For a 503, offer to wait or use another model with free quota in my project. Wait for my choice.
 ~~~
 
 </details>
@@ -75,11 +76,14 @@ Check [OpenAI's custom MCP guide](https://help.openai.com/en/articles/12584461-c
 - If you already have a suitable HTTPS endpoint, Cloudflare is optional. [Publishing a fixed address through Cloudflare Tunnel](https://developers.cloudflare.com/tunnel/get-started/) requires a domain connected to Cloudflare. A subdomain of an existing domain works.
 - [Quick Tunnels](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/) require no domain but assign random addresses and lack SSE support. Use them only for temporary testing.
 
+When using Windows Manager, skip `cloudflared service install`. If **Continue** is disabled, check that the tunnel has connected. For an existing tunnel, use [Routes → Add route → Published application](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/get-started/create-remote-tunnel/) to set the subdomain. Check the service and metrics ports separately.
+
 ~~~text
 Help me connect VidInspect MCP to ChatGPT using the Remote access section in mcp/README.md.
 First confirm that my account can add a custom MCP server. Check my existing HTTPS endpoint and host.
 If I need Cloudflare Tunnel, list the domain, account and possible costs. Do not buy anything or expose a service yet.
 Explain the deployment, what data it can access and how to turn it off. Wait for my approval before deployment.
+If Manager runs the tunnel, avoid installing a second system service. Stop only this setup’s temporary processes before starting scheduled tasks.
 Use OAuth and HTTPS, keep outbound checks enabled, disable remote access to local files
 and never forward an unauthenticated port. Guide me through setting the passcode locally. Keep credentials out of chat.
 Give me the correct /mcp URL. Walk me through authorization on ChatGPT web and call check_environment.
@@ -104,6 +108,13 @@ Local connections use STDIO and require no domain, public endpoint or OpenAI API
 Local frame extraction does not call Gemini. Your client may send frames to its own cloud model. Check how it handles images before sharing private media. Video URLs may require downloads.
 
 ![VidInspect MCP Manager with source, model and sampling options](docs/images/video-analysis.png)
+
+On Windows, use a private local NTFS cache directory. Avoid FAT32 and exFAT. If `MEDIA_CACHE_ACCESS_DENIED` says the file is in use, close the application holding it and retry manually. For a permissions error, keep the original file and check [media cache access](mcp/README.md#media-cache-access).
+
+### Gemini web app compatibility
+
+- **Bilibili videos.** Paste the full video URL. VidInspect v1.0.1 does not accept a BV ID alone, and the Gemini web app may block a URL constructed by the assistant.
+- **Viewing frames.** `zoom_in_frames` returns images and timestamps by default. In our test, the server created the contact sheets, but the assistant in the Gemini web app saw only metadata such as timestamps and cache paths. The analysis report was still available. Ask the assistant to label descriptions taken from the report so you can tell which frames it inspected directly.
 
 ## Get the source and dependencies
 

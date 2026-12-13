@@ -105,9 +105,11 @@ def test_restricted_dns_guidance_keeps_error_contract():
     ("Upstream proxy CONNECT hidden failed: 407", "CONNECT"),
     ("timeout", "NO_PROXY"),
 ])
-def test_probe_hint_does_not_disclose_proxy_details(reason, expected):
+def test_probe_hint_does_not_disclose_proxy_details(reason, expected, monkeypatch):
     from video_mcp.security import validate_outbound_redirects
     from video_mcp.tool_diagnostics import stage
+
+    monkeypatch.setattr("video_mcp.tool_diagnostics.diagnostic_id", lambda: "a" * 29 + "407")
 
     def probe(*args):
         raise OSError(reason + " proxy-secret")
@@ -117,6 +119,8 @@ def test_probe_hint_does_not_disclose_proxy_details(reason, expected):
     data = json.loads(tool_error(caught.value, SOURCE))
     assert data["error_code"] == "URL_PROBE_FAILED" and data["retryable"]
     assert data["stage"] == "redirect_validation" and expected in data["suggested_action"]
+    # A random hex ID may contain the digits 407 without disclosing the proxy response.
+    assert data.pop("diagnostic_id") == "a" * 29 + "407"
     assert "secret" not in str(data) and "407" not in str(data)
 
 

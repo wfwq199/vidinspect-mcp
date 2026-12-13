@@ -102,6 +102,6 @@ def test_model_availability_uses_only_models_get(monkeypatch, tmp_path):
     factory = Mock(return_value=context)
     monkeypatch.setattr("video_mcp.gemini_profiles.client_for", factory)
     result = administer(SimpleNamespace(project=tmp_path), "model-check", {"profile": "free", "model": "model-test"})
-    assert "model-test" in result["state"]
+    assert "Free · model-test" in result["state"] and "未验证调用权限或配额" in result["state"]
     factory.assert_called_once_with(profile)
     assert client.models.method_calls == [("get", (), {"model": "model-test"})]

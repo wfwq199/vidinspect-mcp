@@ -38,6 +38,10 @@ def _video_error(operation, exc, fallback):
         from video_mcp.tool_diagnostics import outbound_hint
     except ImportError:  # Older server installations have no proxy guidance.
         return fallback
+    if getattr(exc, "video_stage", None) == "media_cache":
+        if getattr(exc, "busy", False):
+            return "视频缓存正被占用。请关闭占用该文件的程序，稍后手动再试。无需修改权限。"
+        return "无法读取或保存视频缓存。请检查当前 Windows 账户对该视频的访问权限，保留原文件。"
     return outbound_hint(exc, chinese=True) or fallback
 
 

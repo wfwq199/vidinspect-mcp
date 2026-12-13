@@ -1,4 +1,4 @@
-# VidInspect MCP 1.0.0
+# VidInspect MCP 1.0.1
 
 VidInspect MCP serves eight video tools over STDIO and Streamable HTTP. Gemini analyzes images and native audio. The local engine uses subtitles and audio energy without sending video to Gemini. A URL can still require network access. For frame evidence, read the actual decoded frames with `zoom_in_frames`.
 
@@ -54,6 +54,16 @@ For a local STDIO server, merge the vidinspect entry below into the mcpServers o
 ~~~
 
 On macOS or Linux, replace command with /absolute/path/to/mcp/.venv/bin/python and the first argument with /absolute/path/to/mcp/stdio_server.py. Client support for images, uploads and approvals varies. Test the connection with check_environment before submitting media.
+
+### Media cache access
+
+On Windows, use a private local NTFS directory for `VIDEO_MCP_CACHE_DIR`. FAT32 and exFAT lack the access control lists needed for this setup. New downloads and private uploads (including subtitles and metadata) grant access to the Windows account running the process, SYSTEM and Administrators. This lets a desktop client and a scheduled service under the same account reuse media. Keep the cache private. Use separate cache directories for different accounts.
+
+If `MEDIA_CACHE_ACCESS_DENIED` says the file is in use, close the application holding it and retry manually. Brief retries apply only to local file operations. No download or API call is repeated. Local `VIDEO_CACHE_DIAGNOSTIC` events include the operation and available OS error codes. Share only the diagnostic ID and error code when reporting an issue.
+
+For a permissions error, check which account runs the server and whether it can read this video. The upgrade leaves existing files unchanged. For an older inaccessible download, have the owner back it up and restore access to that file alone, or use a separate private cache for future downloads. Do not change permissions recursively or share the entire cache. A readable saved report does not prove that the media can be opened.
+
+`FRAME_SAMPLING_FAILED` means FFmpeg could not sample frames. `MEDIA_PROCESSING_FAILED` means it could not prepare a segment. Check the source, FFmpeg and free disk space.
 
 ### Remote access
 

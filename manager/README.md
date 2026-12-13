@@ -1,4 +1,4 @@
-# VidInspect MCP Manager 1.0.0
+# VidInspect MCP Manager 1.0.1
 
 Windows 桌面管理器可以独立分析视频，也可以管理 MCP 和 Cloudflare Tunnel 的计划任务。Setup 包提供管理器、脚本和说明，Source 包还包含管理器测试。两个包都需要另行准备配套的 MCP 项目和 Python 环境。
 
@@ -39,7 +39,13 @@ Windows 桌面管理器可以独立分析视频，也可以管理 MCP 和 Cloudf
 
 ## 模型与费用
 
-“模型与 API”用于分别配置 Free 和 Paid，查看模型可用性与预算。两个 Profile 的初始模型均为 `gemini-4-hydrogen`。桌面单次选模选择“使用项目默认模型”时沿用相应默认模型。手动选择后直接使用该模型，不再重复询问。Paid 初始关闭。即使默认项目是 Paid，仍需在“本次 API”中明确选择 paid 并确认费用。GPT 或 Codex 指定换模仍须单独授权。
+“模型与 API”用于分别配置 Free 和 Paid，查询模型信息和查看预算。两个 Profile 的初始模型均为 `gemini-4-hydrogen`。桌面单次选模选择“使用项目默认模型”时沿用相应默认模型。手动选择后直接使用该模型，不再重复询问。Paid 初始关闭。即使默认项目是 Paid，仍需在“本次 API”中明确选择 paid 并确认费用。GPT 或 Codex 指定换模仍须单独授权。
+
+“查询模型信息”只读取所选项目下的模型资料，不发起生成请求。查到模型、本地已启用、密钥已配置都不能证明有生成权限或免费额度。请在 [AI Studio](https://aistudio.google.com/rate-limit) 核对该项目的额度。修改项目开关后点击“保存策略”，确认状态变为“策略已保存”。默认项目停用时请自行选择可用项目。
+
+保存密钥、设置默认模型或修改模型列表前，请先保存策略。后台更新会保留你新输入的值。要撤销未保存的修改，请点击“刷新”并确认放弃。
+
+Windows 建议使用本机私有的 NTFS 目录保存缓存。提示文件被占用时，关闭占用程序后再手动尝试。提示访问受限时，请检查运行账户及对应视频文件的读取权限，保留原件。不要修改整个缓存目录的访问权限。
 
 Paid 日、月正阈值按已记录的费用估算累计。单次请求可能跨过阈值，零表示关闭对应阈值。存在尚未结算的 Paid 请求或预算无法核实时，新的 Paid 请求会被拦截。启用 Paid 时请保留日、月预算字段。缺失字段也可能影响共享配置的读取。Token 和费用估算以可用回执为准，最终账单请在服务商处核对。
 
@@ -58,6 +64,10 @@ Paid 日、月正阈值按已记录的费用估算累计。单次请求可能跨
 Manager 暂无手动结算入口。请勿直接删除或修改缓存目录中的 `gemini_usage.sqlite3`。反馈问题时只提供脱敏的时间、错误码和诊断编号，避免上传密钥、账本或原始报告。
 
 ## 计划任务
+
+- 使用 Manager 管理 Cloudflare Tunnel 时，不要再运行网页上的 `cloudflared service install`。在本机妥善保存令牌文件，填写 `tunnel_token_file`，不要把令牌发到聊天。Continue 灰色时先检查连接。已有隧道可从 Routes → Add route → Published application 填写子域名，服务指向本机 MCP 端口。
+- 切换到计划任务前，仅停止本次安装启动的临时进程。确认端口归属，不要停止已有的其他服务。
+- 多实例请分别检查 `port`（默认 8765）、`tunnel_metrics_port`（默认 49312）及可选的 `local_http_port`。独立设置 `public_base_url`、数据目录和缓存。令牌模式使用各自的 `tunnel_token_file`，配置文件模式检查 `tunnel_config` 和 `tunnel_name`。两套 VidInspect 默认任务名相同，仅修改端口无法让两套同名计划任务共存。
 
 仅在需要开机运行时安装。两项任务分别为 `VidInspect MCP Manager - MCP` 和 `VidInspect MCP Manager - Cloudflare`。管理器只操作名称、标记、解释器和启动参数均匹配的任务，不接管其他名称的旧任务。若旧实例仍在运行，请将新版放在独立目录中，并分开配置端口、数据目录、缓存和隧道。
 

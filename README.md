@@ -58,7 +58,8 @@
 若 Manager 默认使用 Paid，仅在我明确同意本次使用 Free 后，才同时传 free_override_authorized=true。
 仅用管理器时改在界面选择 free 并提交一次。若任务未完成，用原任务 ID 查询到结束，不重复提交。
 核对报告与画面变化、提示音和实际语音。没有语音就标明对白未验证。
-区分缓存命中、密钥验证和新报告生成。失败时说明原因，不自动重试或切换 Paid。
+区分缓存命中、密钥验证和新报告生成。失败时说明原因，不自动重试、换模型或切换 Paid。
+遇到 503 时，先建议稍后再试，或询问我是否换用当前项目有额度的其他免费模型。等我选择后再继续。
 ~~~
 
 </details>
@@ -78,11 +79,15 @@
 先确认我的账号有添加自定义 MCP 的入口，再检查现有 HTTPS 地址和运行环境。
 如果需要 Cloudflare Tunnel，请列出域名、账号和可能的费用。不要代购或直接开放公网访问。
 先说明部署方案、数据访问范围和关闭方法，等我确认后再部署。
+由 Manager 托管隧道时，按 manager/README.md 的“计划任务”配置，避免重复安装系统服务。
+切换到计划任务前，核对端口归属，仅停止本次安装启动的临时进程。
 使用 OAuth 和 HTTPS，保留出站检查，禁用远程本地文件访问，不转发免认证端口。
 指导我在本机设置私密口令，不在聊天中展示凭据。把正确的 /mcp 地址告诉我，
 带我在 ChatGPT 网页端完成授权并调用 check_environment。只有收到工具结果才算连通。
 若我还要在手机上使用，请指导我单独验证。无法验证时请如实说明。
 ~~~
+
+**Windows 隧道设置**　如果 Cloudflare 的 Continue 按钮是灰色的，先确认隧道已连接。已建隧道可从 [Routes 添加 Published application](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/get-started/create-remote-tunnel/) 并填写子域名。使用 Manager 时请先看[计划任务说明](manager/README.md#计划任务)。
 
 </details>
 
@@ -98,9 +103,16 @@
 | 在 Windows 窗口里操作 | 预览和导出关键帧无需，生成视频报告需要 | 独立运行 [Manager](manager/README.md) |
 | 从 ChatGPT 等远程客户端访问 | 取决于所用引擎 | [远程接入](mcp/README.md#remote-access)，需要客户端可访问的 HTTPS 地址和认证 |
 
+Windows 建议把缓存放在本机私有的 NTFS 目录，避免使用 FAT32 或 exFAT。遇到 `MEDIA_CACHE_ACCESS_DENIED` 时，若提示文件被占用，关闭占用程序后再手动尝试。若提示权限不足，保留原文件并检查[视频缓存权限](mcp/README.md#media-cache-access)。
+
 本机取帧不会调用 Gemini。客户端可能把图片发送给它使用的云端模型，处理私密视频前请先确认数据去向。网络视频仍可能需要下载。
 
 ![视频分析页，选择文件、画质和时间范围](docs/images/video-analysis.png)
+
+### Gemini 网页端兼容性
+
+- **B 站视频**建议直接粘贴完整链接。VidInspect v1.0.1 不接受单独的 BV 号。若由助手补全网址，Gemini 网页端可能会拦截该链接。
+- **查看画面**时，`zoom_in_frames` 默认返回图片和时间戳。实测中，服务端已生成拼图，但 Gemini 网页端的助手只看到了时间戳和缓存路径。此时仍可读取分析报告。请让助手注明哪些描述来自报告，避免将其当作直接看图的结果。
 
 ## 获取源码和依赖
 

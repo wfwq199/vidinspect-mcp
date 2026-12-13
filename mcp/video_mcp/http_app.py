@@ -13,6 +13,7 @@ from typing import Any
 from urllib.parse import parse_qs, quote, unquote
 
 from .security import expand_allowed_hosts, host_matches_allowlist, redact_host_paths
+from .media_storage import MediaCacheAccessDenied
 from .uploads import (
     UPLOAD_REF_PREFIX,
     UploadAlreadyConsumedError,
@@ -730,6 +731,12 @@ class VideoHttpASGIApp:
                 return True
             except ValueError as exc:
                 await self._send_json(send, 400, {"error": "bad_request", "message": str(exc)})
+                return True
+            except MediaCacheAccessDenied as exc:
+                message = ("The upload is in use. Try again later." if exc.busy else
+                           "Cannot store this upload. Check server storage permissions.")
+                await self._send_json(send, 500, {"error": "upload_storage_failed", "message": message,
+                                                  "diagnostic_id": exc.video_diagnostic_id})
                 return True
 
             await self._send_json(send, 200, updated.to_public_dict())

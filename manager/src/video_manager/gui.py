@@ -193,9 +193,10 @@ class ManagerApp:
                 result = future.result()
             except Exception as exc:
                 summary = str(exc) if isinstance(exc, OperationError) else f"操作失败（{type(exc).__name__}）。"
-                self.status.set(summary)
                 if failed:
                     failed(summary)
+                else:
+                    self.status.set(summary)
                 return
             if done:
                 done(result)
