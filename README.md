@@ -8,48 +8,29 @@
 
 **没有 Gemini 密钥也能开始。** 通过本机 MCP 提取画面，交给支持图片输入的客户端和模型查看。本机使用无须域名、公网部署或 OpenAI API 密钥。
 
-[让 AI 帮我安装](#ai-辅助安装) · [手动安装](#获取源码和依赖)
-
-## 选择使用方式
-
-| 我想做什么 | Gemini 密钥 | 连接方式 |
-| --- | --- | --- |
-| 看某一段的画面、辨认屏幕文字 | 无需 | 本机 MCP，通过 `zoom_in_frames` 返回图片 |
-| 按字幕和音频特征整理时间线 | 无需 | 本机 MCP，使用本地引擎 |
-| 结合画面和声音生成完整报告 | 需要 | 本机 MCP，使用 Gemini |
-| 在 Windows 窗口里操作 | 预览和导出关键帧无需，生成视频报告需要 | 独立运行 [Manager](manager/README.md) |
-| 从 ChatGPT 等远程客户端访问 | 取决于所用引擎 | [远程接入](mcp/README.md#remote-access)，需要客户端可访问的 HTTPS 地址和认证 |
-
-本机取帧不会调用 Gemini。客户端可能把图片发送给它使用的云端模型，处理私密视频前请先确认数据去向。网络视频仍可能需要下载。
-
 ## AI 辅助安装
 
-**第一次用，先选 1。** 展开下方提示词，复制给能在你电脑上操作文件、运行命令的 AI 助手（如 Codex、Claude Code 或 Cursor）。装好后按需选 2 或 3，接入 ChatGPT 不要求先配置 Gemini。也可以[手动安装](#获取源码和依赖)。
-
-<details>
-<summary><strong>1 · 在电脑上试用</strong>（无需域名或 Gemini 密钥）</summary>
+把下面这句话发给能在电脑上运行命令的 AI 助手（如 Codex、Claude Code 或 Cursor）即可开始。
 
 ~~~text
-我是新手，请直接帮我安装 VidInspect MCP，遇到问题先自行排查。
-打开 https://github.com/wfwq199/vidinspect-mcp/releases/latest
-下载文件名以 -MIT-Source.zip 结尾的源码包和 SHA256SUMS.txt，核对校验值后解压到独立目录。
-
-按 README 检查并补齐 Python（推荐 3.12）、FFmpeg 和 ffprobe。
-在 mcp/.venv 安装依赖，保留已有配置。不要开通付费功能或公网服务。
-在 Windows 上检查 Tkinter，配置桌面管理器，为 manager/start-manager.cmd 创建桌面快捷方式。
-若当前客户端支持本机 MCP，先备份配置，再按 README 用绝对路径添加 vidinspect，保留其他服务。
-
-运行 vidinspect-check --strict。用 FFmpeg 生成一段 6 秒测试视频，不要读取我的私人视频。
-在已连接的客户端调用 check_environment，再用 zoom_in_frames 从前 5 秒取 4 帧，
-设 pad_sec=0，确认收到拼图。仅用 Windows 管理器时，在“关键帧”中验证取帧。
-告诉我安装位置、启动方式、测试视频路径和验证结果。如果需要重启客户端或授权，
-请告诉我下一步点哪里，把还没测的项目明确列出来。
+请按 https://github.com/wfwq199/vidinspect-mcp 的本机安装清单帮我安装并测试取帧。
 ~~~
+
+无需准备视频、密钥或域名。遇到系统授权或需要重启客户端时，按助手提示操作即可。也可以[手动安装](#获取源码和依赖)。
+
+<details>
+<summary>本机安装清单（给 AI 助手，用户无需复制）</summary>
+
+1. 检查是否已安装，可用时直接验证。新装时从[最新正式版](https://github.com/wfwq199/vidinspect-mcp/releases/latest)下载以 `-MIT-Source.zip` 结尾的源码包及 `SHA256SUMS.txt`，校验通过后解压到独立目录。保留已有配置，不开通付费功能，不部署公网服务。
+2. 按下方[手动安装步骤](#获取源码和依赖)补齐 Python、FFmpeg 和 ffprobe，在 `mcp/.venv` 中安装依赖。Windows 上检查 Tkinter，配置[管理器](#windows-管理器)，为 `manager/start-manager.cmd` 创建桌面快捷方式。
+3. 如果当前客户端支持本机 MCP，备份配置后按[接入示例](#接入本机-mcp-客户端)用绝对路径添加 `vidinspect`，保留其他服务。
+4. 运行 `vidinspect-check --strict`。用 FFmpeg 生成 6 秒测试视频，不读取用户的私人视频。通过客户端调用 `check_environment`，再用 `zoom_in_frames` 从前 5 秒取 4 帧，设 `pad_sec=0`，确认收到拼图。仅用管理器时，在“关键帧”中验证取帧。
+5. 自行排查常见问题。需要授权、重启或用户选择时，说明下一步点哪里。最后报告安装位置、启动方法、测试视频路径及验证结果，列明未验证的项目。
 
 </details>
 
 <details>
-<summary><strong>2 · 用 Gemini 分析画面和声音</strong>（需要 Gemini 密钥，无需域名）</summary>
+<summary><strong>可选 · 用 Gemini 分析画面和声音</strong>（需要 Gemini 密钥，无需域名）</summary>
 
 可在 [Google AI Studio](https://aistudio.google.com/apikey) 管理密钥。Gemini 会收到提交的素材，请先用测试视频。
 
@@ -66,7 +47,7 @@
 </details>
 
 <details>
-<summary><strong>3 · 从 ChatGPT 远程访问</strong>（需要在线主机、稳定的 HTTPS 地址和认证）</summary>
+<summary><strong>可选 · 从 ChatGPT 远程访问</strong>（需要在线主机、稳定的 HTTPS 地址和认证）</summary>
 
 先看 [ChatGPT 自定义 MCP 说明](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt)，确认账号和工作区允许添加。运行 MCP 的电脑需保持开机联网。
 
@@ -87,6 +68,18 @@
 ~~~
 
 </details>
+
+## 选择使用方式
+
+| 我想做什么 | Gemini 密钥 | 连接方式 |
+| --- | --- | --- |
+| 看某一段的画面、辨认屏幕文字 | 无需 | 本机 MCP，通过 `zoom_in_frames` 返回图片 |
+| 按字幕和音频特征整理时间线 | 无需 | 本机 MCP，使用本地引擎 |
+| 结合画面和声音生成完整报告 | 需要 | 本机 MCP，使用 Gemini |
+| 在 Windows 窗口里操作 | 预览和导出关键帧无需，生成视频报告需要 | 独立运行 [Manager](manager/README.md) |
+| 从 ChatGPT 等远程客户端访问 | 取决于所用引擎 | [远程接入](mcp/README.md#remote-access)，需要客户端可访问的 HTTPS 地址和认证 |
+
+本机取帧不会调用 Gemini。客户端可能把图片发送给它使用的云端模型，处理私密视频前请先确认数据去向。网络视频仍可能需要下载。
 
 ![视频分析页，选择文件、画质和时间范围](docs/images/video-analysis.png)
 

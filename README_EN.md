@@ -8,50 +8,29 @@
 
 **Start without a Gemini key.** A local MCP server can pass frames to a client and model that accept images. Local use requires no domain, public endpoint or OpenAI API key.
 
-[Install with an AI agent](#install-with-an-ai-agent) · [Install manually](#get-the-source-and-dependencies)
-
-## Choose how to use it
-
-| Goal | Gemini key | Connection |
-| --- | --- | --- |
-| Check a scene or read on-screen text | No | Local MCP with `zoom_in_frames` |
-| Build a timeline from subtitles and audio features | No | Local MCP with the local engine |
-| Analyze video and audio together | Yes | Local MCP with Gemini |
-| Use the Windows desktop app | Only for video analysis, optional for frame previews and exports | Standalone [Manager](manager/README.md) with a Chinese interface |
-| Connect a remote client such as ChatGPT | Depends on the engine | [Remote access](mcp/README.md#remote-access) requires a reachable HTTPS endpoint and authentication |
-
-Local frame extraction does not call Gemini. Your client may send frames to its own cloud model. Check how it handles images before sharing private media. Video URLs may require downloads.
-
 ## Install with an AI agent
 
-**Start with 1.** Expand a prompt and paste it into an agent that can edit files and run commands on your computer, such as Codex, Claude Code or Cursor. Add 2 or 3 as needed. ChatGPT access does not require Gemini. You can also [install manually](#get-the-source-and-dependencies).
-
-<details>
-<summary><strong>1 · Try it locally</strong> (no domain or Gemini key needed)</summary>
+Send this one sentence to an agent that can run commands on your computer, such as Codex, Claude Code or Cursor.
 
 ~~~text
-I'm new to this. Please install VidInspect MCP on this computer and troubleshoot any problems.
-Download the archive ending in -MIT-Source.zip and SHA256SUMS.txt from the latest stable release at
-https://github.com/wfwq199/vidinspect-mcp/releases/latest and verify the checksum before extracting to a separate folder.
-
-Follow the README. Check for Python (3.12 preferred), FFmpeg and ffprobe and install anything missing.
-Install dependencies in mcp/.venv. Preserve existing settings. Keep Paid and public access off.
-On Windows, check Tkinter, configure Manager and create a desktop shortcut to manager/start-manager.cmd.
-If this client supports local MCP, back up its config, then add vidinspect using absolute paths
-as shown in the README. Keep all other servers.
-
-Run vidinspect-check --strict. Generate a six-second test clip with FFmpeg. Leave my private videos alone.
-In the connected client, call check_environment, then zoom_in_frames with pad_sec=0.
-Verify that four frames from the first five seconds arrive as a grid.
-For a Manager-only setup, verify frame extraction in 关键帧 (Keyframes).
-Tell me where you installed it, how to launch it, where the clip is and what passed.
-If I need to restart the client or approve a step, explain what to click and list any unverified steps.
+Install VidInspect MCP and test frame extraction using the local setup checklist at https://github.com/wfwq199/vidinspect-mcp/blob/main/README_EN.md
 ~~~
+
+No video, key or domain needed. Follow the agent’s prompts if it needs approval or a client restart. You can also [install manually](#get-the-source-and-dependencies).
+
+<details>
+<summary>Local setup checklist for the agent (no need to copy)</summary>
+
+1. Check for an existing installation and verify it if usable. For a fresh install, download the archive ending in `-MIT-Source.zip` and `SHA256SUMS.txt` from the [latest stable release](https://github.com/wfwq199/vidinspect-mcp/releases/latest). Verify the checksum before extracting into a separate directory. Preserve existing settings. Do not enable Paid or public access.
+2. Follow the [manual instructions](#get-the-source-and-dependencies) to install any missing prerequisites (Python, FFmpeg and ffprobe) and set up `mcp/.venv`. On Windows, check Tkinter, configure [Manager](#windows-manager) and create a desktop shortcut to `manager/start-manager.cmd`.
+3. If the current client supports local MCP, back up its settings and [add vidinspect](#connect-a-local-mcp-client) using absolute paths. Keep other servers intact.
+4. Run `vidinspect-check --strict`. Generate a six-second clip with FFmpeg. Do not access personal videos. In the client, call `check_environment`, then `zoom_in_frames` with `pad_sec=0`. Verify that four frames from the first five seconds arrive as a grid. For Manager alone, verify extraction in 关键帧 (Keyframes).
+5. Troubleshoot common problems. If approval, a restart or a user decision is needed, explain exactly what to do. Report the installation path, launch instructions, clip location, results and any unverified steps.
 
 </details>
 
 <details>
-<summary><strong>2 · Analyze video and audio with Gemini</strong> (Gemini key required, no domain needed)</summary>
+<summary><strong>Optional · Analyze video and audio with Gemini</strong> (Gemini key required, no domain needed)</summary>
 
 Manage keys in [Google AI Studio](https://aistudio.google.com/apikey). Gemini receives submitted media, so start with a test clip.
 
@@ -68,7 +47,7 @@ Restart the client if needed. Use Free only. If it fails, explain why without re
 </details>
 
 <details>
-<summary><strong>3 · Connect from ChatGPT</strong> (online host, stable HTTPS address and authentication required)</summary>
+<summary><strong>Optional · Connect from ChatGPT</strong> (online host, stable HTTPS address and authentication required)</summary>
 
 Check [OpenAI's custom MCP guide](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt) and your account and workspace permissions first. Keep the computer running MCP online.
 
@@ -90,6 +69,18 @@ Report anything you could not verify.
 ~~~
 
 </details>
+
+## Choose how to use it
+
+| Goal | Gemini key | Connection |
+| --- | --- | --- |
+| Check a scene or read on-screen text | No | Local MCP with `zoom_in_frames` |
+| Build a timeline from subtitles and audio features | No | Local MCP with the local engine |
+| Analyze video and audio together | Yes | Local MCP with Gemini |
+| Use the Windows desktop app | Only for video analysis, optional for frame previews and exports | Standalone [Manager](manager/README.md) with a Chinese interface |
+| Connect a remote client such as ChatGPT | Depends on the engine | [Remote access](mcp/README.md#remote-access) requires a reachable HTTPS endpoint and authentication |
+
+Local frame extraction does not call Gemini. Your client may send frames to its own cloud model. Check how it handles images before sharing private media. Video URLs may require downloads.
 
 ![VidInspect MCP Manager with source, model and sampling options](docs/images/video-analysis.png)
 
