@@ -4,9 +4,9 @@
 
 简体中文 · [English](README_EN.md) · [更新日志](CHANGELOG.md) · [安全策略](SECURITY.md)
 
-**让 AI 助手按时间线解读视频，遇到关键细节时回看原始画面。** 输入视频链接或本地文件，助手可以查找已有报告，按时间提取关键帧，或用 Gemini 分析画面、对白、背景音乐和剪辑节奏。
+**让你常用的 AI 助手看视频、整理时间线、回看关键帧。** VidInspect MCP 可以[在本机接入](#接入本机-mcp-客户端) Claude Desktop、Claude Code、Codex、Cursor 和 Antigravity，也可以[远程接入](mcp/README.md#remote-access) ChatGPT 等支持 MCP 的客户端。
 
-**没有 Gemini 密钥也能开始。** 通过本机 MCP 提取画面，交给支持图片输入的客户端和模型查看。本机使用无须域名、公网部署或 OpenAI API 密钥。
+**无需 Gemini 密钥即可取帧。** 给助手一个视频链接或本地文件，让它按时间提取画面、根据字幕和音频特征整理时间线，或查找已有报告。需要结合画面、对白和背景音乐分析时，再启用 Gemini。
 
 ## AI 辅助安装
 
@@ -71,6 +71,8 @@
 
 ## 选择使用方式
 
+本机接入采用 STDIO，无需域名、公网部署或 OpenAI API 密钥。远程接入采用 Streamable HTTP。要让助手直接看图，客户端需能把工具返回的图片传给支持图片输入的模型。
+
 | 我想做什么 | Gemini 密钥 | 连接方式 |
 | --- | --- | --- |
 | 看某一段的画面、辨认屏幕文字 | 无需 | 本机 MCP，通过 `zoom_in_frames` 返回图片 |
@@ -127,12 +129,14 @@ mcp/.venv/bin/vidinspect-check --strict
 
 ## 接入本机 MCP 客户端
 
-在客户端的 MCP 配置中加入对应条目，保留其他服务器。将两处路径换成实际**绝对路径**。客户端通过 STDIO 启动服务，无须另开服务器窗口。
+选择对应客户端的示例，将两处路径换成实际**绝对路径**，保留其他服务器配置。客户端通过 STDIO 启动服务，无须另开服务器窗口。
 
 - **Windows** 使用下方示例的路径格式。
-- **macOS / Linux** 将 `command` 改为 `/实际路径/mcp/.venv/bin/python`，将 `args` 中的路径改为 `/实际路径/mcp/stdio_server.py`。
+- **macOS / Linux** 的解释器路径为 `/实际路径/mcp/.venv/bin/python`，脚本路径为 `/实际路径/mcp/stdio_server.py`。
 
-**Claude Desktop / Cursor · JSON**
+**Claude Desktop / Cursor / Antigravity · JSON**
+
+将 `vidinspect` 条目合并到客户端的 `mcpServers` 中。[Antigravity](https://antigravity.google/docs/mcp/) 的应用、IDE 和 CLI 使用 `mcp_config.json`。
 
 ~~~json
 {
@@ -153,7 +157,17 @@ command = "C:/path/to/mcp/.venv/Scripts/python.exe"
 args = ["C:/path/to/mcp/stdio_server.py"]
 ~~~
 
+**[Claude Code](https://code.claude.com/docs/en/mcp) · 命令行**
+
+在要使用 VidInspect 的项目目录中运行，先按上方说明替换两处路径。
+
+~~~sh
+claude mcp add --transport stdio vidinspect -- "C:/path/to/mcp/.venv/Scripts/python.exe" "C:/path/to/mcp/stdio_server.py"
+~~~
+
 保存后重启客户端，让助手调用 `check_environment`。能收到环境报告就表示已经连通。若找不到工具，请检查[客户端配置和工作目录](mcp/README.md#connection-and-privacy)。
+
+接入示例依据各客户端的 MCP 配置方式编写。项目已用 MCP SDK 验证本机连接和取帧，尚未逐一实测所有客户端。可用工具和图片显示效果取决于客户端版本、模型及工作区权限。
 
 ### 第一次使用
 

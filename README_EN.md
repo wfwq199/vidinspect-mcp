@@ -4,9 +4,9 @@
 
 [简体中文](README.md) · English · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
 
-**Ask your AI assistant for a video timeline, then check the original frames behind a claim.** Give it a link or a local file. It can reuse a saved report, extract frames at specific times or use Gemini to analyze visuals, speech, music and editing.
+**Analyze videos, build timelines and inspect keyframes with your preferred AI assistant.** Use VidInspect MCP [locally](#connect-a-local-mcp-client) with Claude Desktop, Claude Code, Codex, Cursor and Antigravity, or [remotely](mcp/README.md#remote-access) with ChatGPT and other MCP clients.
 
-**Start without a Gemini key.** A local MCP server can pass frames to a client and model that accept images. Local use requires no domain, public endpoint or OpenAI API key.
+**Extract frames without a Gemini key.** Give your assistant a video URL or local file. Ask it to pull frames by timestamp, build a timeline from subtitles and audio features or find a saved report. Enable Gemini when you want to analyze visuals, speech and music together.
 
 ## Install with an AI agent
 
@@ -72,6 +72,8 @@ Report anything you could not verify.
 
 ## Choose how to use it
 
+Local connections use STDIO and require no domain, public endpoint or OpenAI API key. Remote connections use Streamable HTTP. To inspect frames directly, your client must pass images from tool results to a model that accepts images.
+
 | Goal | Gemini key | Connection |
 | --- | --- | --- |
 | Check a scene or read on-screen text | No | Local MCP with `zoom_in_frames` |
@@ -128,12 +130,14 @@ If links only work in your browser, see [Video proxy and DNS](#video-proxy-and-d
 
 ## Connect a local MCP client
 
-Merge the matching entry into your client's MCP settings. Keep any existing servers. Replace both paths with **absolute paths**. The client launches the server over STDIO.
+Choose the example for your client and replace both paths with **absolute paths**. Keep any existing servers. The client launches VidInspect over STDIO.
 
 - **Windows** uses the path format below.
-- **macOS / Linux** users should set `command` to `/absolute/path/to/mcp/.venv/bin/python` and the path in `args` to `/absolute/path/to/mcp/stdio_server.py`.
+- **macOS / Linux** users should use `/absolute/path/to/mcp/.venv/bin/python` for the interpreter and `/absolute/path/to/mcp/stdio_server.py` for the script.
 
-**Claude Desktop / Cursor · JSON**
+**Claude Desktop / Cursor / Antigravity · JSON**
+
+Merge the `vidinspect` entry into your client's `mcpServers` object. The [Antigravity](https://antigravity.google/docs/mcp/) app, IDE and CLI use `mcp_config.json`.
 
 ~~~json
 {
@@ -154,7 +158,17 @@ command = "C:/path/to/mcp/.venv/Scripts/python.exe"
 args = ["C:/path/to/mcp/stdio_server.py"]
 ~~~
 
+**[Claude Code](https://code.claude.com/docs/en/mcp) · Command line**
+
+Replace both paths as described above and run this command in the project where you want to use VidInspect.
+
+~~~sh
+claude mcp add --transport stdio vidinspect -- "C:/path/to/mcp/.venv/Scripts/python.exe" "C:/path/to/mcp/stdio_server.py"
+~~~
+
 Save and restart the client. Ask your assistant to call `check_environment`. An environment report confirms the connection. If the tool is missing, check the [client configuration and working directory](mcp/README.md#connection-and-privacy).
+
+These examples follow each client's MCP configuration format. We verified local connections and frame extraction with the MCP SDK. We haven't tested every client individually. Tool access and image support can vary by client version, model and workspace permissions.
 
 ### Try it
 
