@@ -10,38 +10,49 @@
 
 ## Install with an AI agent
 
-Send this one sentence to an agent that can run commands on your computer, such as Codex, Claude Code or Cursor.
+Send the repository link and “Install this for me” to an agent that can run commands on your computer, such as Codex, Claude Code or Cursor. Or copy this sentence.
 
 ~~~text
-Install VidInspect MCP and test frame extraction using the local setup checklist at https://github.com/wfwq199/vidinspect-mcp/blob/main/README_EN.md
+Follow the AI setup guide at https://github.com/wfwq199/vidinspect-mcp/blob/main/README_EN.md to install and test VidInspect MCP, then help me decide whether to add Gemini and remote access.
 ~~~
 
-No video, key or domain needed. Follow the agent’s prompts if it needs approval or a client restart. You can also [install manually](#get-the-source-and-dependencies).
+- **Local tools** need no key or domain. Extract frames, read existing subtitles and measure changes in volume. The local engine cannot interpret speech without subtitles or identify music.
+- **Gemini analysis** requires a key but no domain. It can combine visuals, speech, tone and music in a report. Available models and free quotas depend on your project.
+- **Remote access** is independent of Gemini. A stable HTTPS endpoint and authentication are needed for the remote setup described here, including ChatGPT.
+
+**For the installing agent** — Follow the checklist even if the user only sends the repository URL and asks for installation. Frame extraction is the first check. Explain what works and what remains, then offer the next steps without asking the user to find another prompt. If they explicitly want local frames only, stop after verification. [Manual installation](#get-the-source-and-dependencies)
 
 <details>
-<summary>Local setup checklist for the agent (no need to copy)</summary>
+<summary>Agent checklist (no need to copy)</summary>
 
-1. Check for an existing installation and verify it if usable. For a fresh install, download the archive ending in `-MIT-Source.zip` and `SHA256SUMS.txt` from the [latest stable release](https://github.com/wfwq199/vidinspect-mcp/releases/latest). Verify the checksum before extracting into a separate directory. Preserve existing settings. Do not enable Paid or public access.
-2. Follow the [manual instructions](#get-the-source-and-dependencies) to install any missing prerequisites (Python, FFmpeg and ffprobe) and set up `mcp/.venv`. On Windows, check Tkinter, configure [Manager](#windows-manager) and create a desktop shortcut to `manager/start-manager.cmd`.
-3. If the current client supports local MCP, back up its settings and [add vidinspect](#connect-a-local-mcp-client) using absolute paths. Keep other servers intact.
-4. Run `vidinspect-check --strict`. Generate a six-second clip with FFmpeg. Do not access personal videos. In the client, call `check_environment`, then `zoom_in_frames` with `pad_sec=0`. Verify that four frames from the first five seconds arrive as a grid. For Manager alone, verify extraction in 关键帧 (Keyframes).
-5. Troubleshoot common problems. If approval, a restart or a user decision is needed, explain exactly what to do. Report the installation path, launch instructions, clip location, results and any unverified steps.
+1. **Install or reuse.** Check for an existing installation and preserve its settings. For a fresh install, download the archive ending in `-MIT-Source.zip` and `SHA256SUMS.txt` from the [latest stable release](https://github.com/wfwq199/vidinspect-mcp/releases/latest). Verify SHA-256 before extracting into a separate directory. Do not enable Paid or expose a public service by default.
+2. **Configure locally.** Follow the [installation steps](#get-the-source-and-dependencies) for Python, FFmpeg, ffprobe and `mcp/.venv`. On Windows, check Tkinter, configure [Manager](#windows-manager) and create a desktop shortcut to `manager/start-manager.cmd`. If the client supports local MCP, back up its settings and [add vidinspect](#connect-a-local-mcp-client) using absolute paths. Keep other servers intact.
+3. **Verify frames.** Run `vidinspect-check --strict`. Use FFmpeg to create a six-second clip in a separate directory with changing visuals and a tone. Add a short phrase using local speech synthesis if available. Avoid private videos. In the client, call `check_environment`, then `zoom_in_frames` with `pad_sec=0`. Verify a grid of four frames from the first five seconds. For Manager alone, use 关键帧 (Keyframes).
+4. **If a reload is needed**, explain how to reload or restart. An SDK check can verify the server while the client remains unverified. Replace the placeholder with the actual path and give the user this sentence for a new chat:
+   > I've restarted. Continue the setup at https://github.com/wfwq199/vidinspect-mcp/blob/main/README_EN.md using VidInspect's check_environment and zoom_in_frames on “〈absolute path to test clip〉”, then help me decide whether to add Gemini and remote access.
+5. **Offer analysis.** Report the installation path, launch steps, test clip path and verified results. If only frames were tested, say audiovisual understanding is unverified. Ask “Do you want to analyze speech without subtitles, music and visuals together? I can help set up Gemini Free or keep just the local tools.” If accepted, follow the Gemini section below. Otherwise skip it. Check existing settings first and preserve keys and project defaults.
+6. **Confirm where to use it.** If the user hasn't said, ask “Will you use it only on this computer, or also remotely from ChatGPT?” Stop for local use. Follow the remote guide below only if requested. Remote access also works with the local engine. Skip questions already answered.
 
 </details>
 
 <details>
-<summary><strong>Optional · Analyze video and audio with Gemini</strong> (Gemini key required, no domain needed)</summary>
+<summary><strong>Set up Gemini Free</strong> (also available after installation)</summary>
 
-Manage keys in [Google AI Studio](https://aistudio.google.com/apikey). Gemini receives submitted media, so start with a test clip.
+For audiovisual analysis, send the prompt below. Manage keys in [Google AI Studio](https://aistudio.google.com/apikey) and [check project billing](https://ai.google.dev/gemini-api/docs/billing). Selecting the Free profile alone does not guarantee free usage.
 
 ~~~text
-Set up Gemini Free in my existing VidInspect MCP installation. Preserve other settings.
-Help me check whether billing is enabled for the selected project. If it is enabled or unclear, stop before sending requests.
-Guide me through entering my key locally in Windows Manager under 模型与 API (Models and API) > free,
-or setting GEMINI_API_KEY_FREE in mcp/.env and checking that VIDEO_MCP_DEFAULT_ENGINE=auto.
-Never ask me to paste a key in chat or display the key or the whole config.
-Explain what goes to Gemini and wait for my approval before validating a key or submitting a test clip.
-Restart the client if needed. Use Free only. If it fails, explain why without retrying or switching to Paid.
+Help me configure Gemini Free for VidInspect MCP. Preserve other settings.
+Confirm billing is off and the model has a free quota. Stop before requests if billing is on or uncertain.
+Guide me through selecting free in Windows Manager under 模型与 API (Models and API)
+or setting GEMINI_API_KEY_FREE in mcp/.env. Never request or display keys or full settings in chat.
+Explain that key validation contacts Google and analysis uploads the test clip.
+Wait for my consent before either action. Reload as needed. Use Free only and keep Paid off.
+If needed, generate a six-second clip with changing visuals, a tone and local synthetic speech if available.
+Submit it once using inspect_video with engine=gemini and api_profile=free.
+For Manager alone, submit once through the free profile instead. Follow the original task ID until it finishes.
+Compare the report with the visual changes, tone and any spoken words. If no speech, mark dialogue untested.
+Distinguish a cache hit, key validation and a newly generated report.
+Explain failures without retrying or switching to Paid.
 ~~~
 
 </details>

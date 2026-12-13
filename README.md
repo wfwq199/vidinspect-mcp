@@ -10,38 +10,47 @@
 
 ## AI 辅助安装
 
-把下面这句话发给能在电脑上运行命令的 AI 助手（如 Codex、Claude Code 或 Cursor）即可开始。
+把仓库链接和“帮我安装”发给能在电脑上运行命令的 AI 助手（如 Codex、Claude Code 或 Cursor），或直接复制下面这句话。
 
 ~~~text
-请按 https://github.com/wfwq199/vidinspect-mcp 的本机安装清单帮我安装并测试取帧。
+请按 https://github.com/wfwq199/vidinspect-mcp 的 AI 安装引导帮我安装并验证，再带我确认是否需要 Gemini 和远程接入。
 ~~~
 
-无需准备视频、密钥或域名。遇到系统授权或需要重启客户端时，按助手提示操作即可。也可以[手动安装](#获取源码和依赖)。
+- **本机基础功能**无需密钥或域名。能取帧、读取已有字幕和分析音量变化。本地引擎不能听懂无字幕对白或辨认配乐。
+- **Gemini 音视频分析**需要密钥，无需域名。适合结合画面、对白、语气和音乐生成报告。可用模型和免费额度取决于你的项目。
+- **远程访问**与 Gemini 分开选择。只有从 ChatGPT 等客户端远程连接时，才需要按本指南准备稳定的 HTTPS 地址与认证。
+
+**给安装助手**　只收到链接和“帮我安装”也按下方清单执行。取帧只是基础验证。通过后说明能做什么、还缺什么，主动询问是否需要 Gemini 和远程接入，不让用户再找提示词。用户已明确只需本机取帧时，验证完成即可结束。[手动安装](#获取源码和依赖)
 
 <details>
-<summary>本机安装清单（给 AI 助手，用户无需复制）</summary>
+<summary>安装助手清单（用户无需复制）</summary>
 
-1. 检查是否已安装，可用时直接验证。新装时从[最新正式版](https://github.com/wfwq199/vidinspect-mcp/releases/latest)下载以 `-MIT-Source.zip` 结尾的源码包及 `SHA256SUMS.txt`，校验通过后解压到独立目录。保留已有配置，不开通付费功能，不部署公网服务。
-2. 按下方[手动安装步骤](#获取源码和依赖)补齐 Python、FFmpeg 和 ffprobe，在 `mcp/.venv` 中安装依赖。Windows 上检查 Tkinter，配置[管理器](#windows-管理器)，为 `manager/start-manager.cmd` 创建桌面快捷方式。
-3. 如果当前客户端支持本机 MCP，备份配置后按[接入示例](#接入本机-mcp-客户端)用绝对路径添加 `vidinspect`，保留其他服务。
-4. 运行 `vidinspect-check --strict`。用 FFmpeg 生成 6 秒测试视频，不读取用户的私人视频。通过客户端调用 `check_environment`，再用 `zoom_in_frames` 从前 5 秒取 4 帧，设 `pad_sec=0`，确认收到拼图。仅用管理器时，在“关键帧”中验证取帧。
-5. 自行排查常见问题。需要授权、重启或用户选择时，说明下一步点哪里。最后报告安装位置、启动方法、测试视频路径及验证结果，列明未验证的项目。
+1. **安装或复用。** 检查现有安装，保留配置。新装时从[最新正式版](https://github.com/wfwq199/vidinspect-mcp/releases/latest)下载以 `-MIT-Source.zip` 结尾的源码包和 `SHA256SUMS.txt`，核对 SHA-256 后解压到独立目录。默认不启用 Paid，不对外开放服务。
+2. **配置本机。** 按[安装步骤](#获取源码和依赖)补齐 Python、FFmpeg 和 ffprobe，在 `mcp/.venv` 安装依赖。Windows 上检查 Tkinter，配置[管理器](#windows-管理器)，为 `manager/start-manager.cmd` 创建桌面快捷方式。若客户端支持本机 MCP，备份配置后按[接入示例](#接入本机-mcp-客户端)用绝对路径添加 `vidinspect`，保留其他服务。
+3. **验证取帧。** 运行 `vidinspect-check --strict`。用 FFmpeg 在独立目录生成 6 秒测试视频，包含画面变化和提示音，可用时加一句本地合成语音。不要读取私人视频。通过客户端调用 `check_environment`，再用 `zoom_in_frames` 从前 5 秒取 4 帧，设 `pad_sec=0`，确认收到拼图。仅用管理器时，在“关键帧”中验证取帧。
+4. **需要重载时。** 说明如何重载或重启。可以用本地 SDK 预检，但仍要标明客户端待验证。把下面的占位符换成实际路径，给用户一句可直接复制到新对话的话：
+   > 我已重启，请按 https://github.com/wfwq199/vidinspect-mcp 的 AI 安装引导继续，用 VidInspect 的 check_environment 和 zoom_in_frames 验证“〈测试视频绝对路径〉”，再帮我确认是否需要 Gemini 和远程接入。
+5. **主动引导。** 报告安装位置、启动方式、测试视频路径和实际验证结果。若只测了取帧，明确说明尚未验证音视频理解。询问：“需要听懂无字幕对白、分析音乐和画面吗？我可以继续帮你配置 Gemini Free，也可以先用本机功能。”同意就直接按下方 Gemini 步骤继续，拒绝则跳过。已有配置时先确认现状，勿覆盖密钥或默认项目。
+6. **确认使用位置。** 若用户未说明，询问“只在这台电脑用，还是也想从 ChatGPT 远程访问？”选择本机就结束。需要远程时再按下方远程指南操作。即使跳过 Gemini 也能选择远程。不要重复询问已有答案的问题。
 
 </details>
 
 <details>
-<summary><strong>可选 · 用 Gemini 分析画面和声音</strong>（需要 Gemini 密钥，无需域名）</summary>
+<summary><strong>按需配置 Gemini Free</strong>（已安装的用户也可单独使用）</summary>
 
-可在 [Google AI Studio](https://aistudio.google.com/apikey) 管理密钥。Gemini 会收到提交的素材，请先用测试视频。
+需要音视频理解时，把下面这段发给助手。密钥可在 [Google AI Studio](https://aistudio.google.com/apikey) 管理。[核对项目计费状态](https://ai.google.dev/gemini-api/docs/billing)，选择 Free 配置本身不能保证免费。
 
 ~~~text
-请在已安装的 VidInspect MCP 中配置 Gemini Free，保留其他设置。
-先帮我确认选用的项目是否启用了计费。已启用或无法确认时先停下，不要发请求。
-指导我自己在 Windows 管理器的“模型与 API”中选择 free 并输入密钥，
-或在本机 mcp/.env 中填写 GEMINI_API_KEY_FREE，确认 VIDEO_MCP_DEFAULT_ENGINE=auto。
-不要让我把密钥发到聊天中，不要输出密钥或整个配置文件。
-说明哪些操作会向 Gemini 发送数据，等我同意后再验证密钥或提交测试视频。
-按需重启客户端。只用 Free 测试，失败时告诉我原因，不要自动重试或切换 Paid。
+请帮我配置 VidInspect MCP 的 Gemini Free，保留其他设置。
+先确认项目未启用计费且所选模型有免费额度。已启用计费或无法确认时停下，不发请求。
+指导我自己在 Windows 管理器“模型与 API”中选 free，或在 mcp/.env 填写 GEMINI_API_KEY_FREE。
+不要在聊天中索取或显示密钥、完整配置。先说明验证会联络 Google，分析会上传测试片段，
+征得我同意后再验证密钥或发送素材。按需重载配置，确认本次使用 Free，不启用 Paid。
+若没有测试视频，先生成 6 秒画面变化且带提示音的合成片段，尽量加入本地合成语音。
+只提交一次测试视频，用 inspect_video 指定 engine=gemini 和 api_profile=free。
+仅用管理器时改在界面选择 free 并提交一次。若任务未完成，用原任务 ID 查询到结束，不重复提交。
+核对报告与画面变化、提示音和实际语音。没有语音就标明对白未验证。
+区分缓存命中、密钥验证和新报告生成。失败时说明原因，不自动重试或切换 Paid。
 ~~~
 
 </details>
