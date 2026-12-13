@@ -8,6 +8,8 @@
 
 **Start without a Gemini key.** A local MCP server can pass frames to a client and model that accept images. Local use requires no domain, public endpoint or OpenAI API key.
 
+[Install with an AI agent](#install-with-an-ai-agent) · [Install manually](#get-the-source-and-dependencies)
+
 ## Choose how to use it
 
 | Goal | Gemini key | Connection |
@@ -19,6 +21,75 @@
 | Connect a remote client such as ChatGPT | Depends on the engine | [Remote access](mcp/README.md#remote-access) requires a reachable HTTPS endpoint and authentication |
 
 Local frame extraction does not call Gemini. Your client may send frames to its own cloud model. Check how it handles images before sharing private media. Video URLs may require downloads.
+
+## Install with an AI agent
+
+**Start with 1.** Expand a prompt and paste it into an agent that can edit files and run commands on your computer, such as Codex, Claude Code or Cursor. Add 2 or 3 as needed. ChatGPT access does not require Gemini. You can also [install manually](#get-the-source-and-dependencies).
+
+<details>
+<summary><strong>1 · Try it locally</strong> (no domain or Gemini key needed)</summary>
+
+~~~text
+I'm new to this. Please install VidInspect MCP on this computer and troubleshoot any problems.
+Download the archive ending in -MIT-Source.zip and SHA256SUMS.txt from the latest stable release at
+https://github.com/wfwq199/vidinspect-mcp/releases/latest and verify the checksum before extracting to a separate folder.
+
+Follow the README. Check for Python (3.12 preferred), FFmpeg and ffprobe and install anything missing.
+Install dependencies in mcp/.venv. Preserve existing settings. Keep Paid and public access off.
+On Windows, check Tkinter, configure Manager and create a desktop shortcut to manager/start-manager.cmd.
+If this client supports local MCP, back up its config, then add vidinspect using absolute paths
+as shown in the README. Keep all other servers.
+
+Run vidinspect-check --strict. Generate a six-second test clip with FFmpeg. Leave my private videos alone.
+In the connected client, call check_environment, then zoom_in_frames with pad_sec=0.
+Verify that four frames from the first five seconds arrive as a grid.
+For a Manager-only setup, verify frame extraction in 关键帧 (Keyframes).
+Tell me where you installed it, how to launch it, where the clip is and what passed.
+If I need to restart the client or approve a step, explain what to click and list any unverified steps.
+~~~
+
+</details>
+
+<details>
+<summary><strong>2 · Analyze video and audio with Gemini</strong> (Gemini key required, no domain needed)</summary>
+
+Manage keys in [Google AI Studio](https://aistudio.google.com/apikey). Gemini receives submitted media, so start with a test clip.
+
+~~~text
+Set up Gemini Free in my existing VidInspect MCP installation. Preserve other settings.
+Help me check whether billing is enabled for the selected project. If it is enabled or unclear, stop before sending requests.
+Guide me through entering my key locally in Windows Manager under 模型与 API (Models and API) > free,
+or setting GEMINI_API_KEY_FREE in mcp/.env and checking that VIDEO_MCP_DEFAULT_ENGINE=auto.
+Never ask me to paste a key in chat or display the key or the whole config.
+Explain what goes to Gemini and wait for my approval before validating a key or submitting a test clip.
+Restart the client if needed. Use Free only. If it fails, explain why without retrying or switching to Paid.
+~~~
+
+</details>
+
+<details>
+<summary><strong>3 · Connect from ChatGPT</strong> (online host, stable HTTPS address and authentication required)</summary>
+
+Check [OpenAI's custom MCP guide](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt) and your account and workspace permissions first. Keep the computer running MCP online.
+
+**Want to use your phone?** Add and authorize the connection on the web first. On your phone, open a new chat in the same account and workspace and ask “Use VidInspect to call `check_environment` and show me the results.” An environment report from the tool confirms mobile access for your setup.
+
+- If you already have a suitable HTTPS endpoint, Cloudflare is optional. [Publishing a fixed address through Cloudflare Tunnel](https://developers.cloudflare.com/tunnel/get-started/) requires a domain connected to Cloudflare. A subdomain of an existing domain works.
+- [Quick Tunnels](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/) require no domain but assign random addresses and lack SSE support. Use them only for temporary testing.
+
+~~~text
+Help me connect VidInspect MCP to ChatGPT using the Remote access section in mcp/README.md.
+First confirm that my account can add a custom MCP server. Check my existing HTTPS endpoint and host.
+If I need Cloudflare Tunnel, list the domain, account and possible costs. Do not buy anything or expose a service yet.
+Explain the deployment, what data it can access and how to turn it off. Wait for my approval before deployment.
+Use OAuth and HTTPS, keep outbound checks enabled, disable remote access to local files
+and never forward an unauthenticated port. Guide me through setting the passcode locally. Keep credentials out of chat.
+Give me the correct /mcp URL. Walk me through authorization on ChatGPT web and call check_environment.
+Confirm connectivity only after a tool response. If I want mobile access, help me test it separately.
+Report anything you could not verify.
+~~~
+
+</details>
 
 ![VidInspect MCP Manager with source, model and sampling options](docs/images/video-analysis.png)
 

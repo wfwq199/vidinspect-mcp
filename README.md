@@ -8,6 +8,8 @@
 
 **没有 Gemini 密钥也能开始。** 通过本机 MCP 提取画面，交给支持图片输入的客户端和模型查看。本机使用无须域名、公网部署或 OpenAI API 密钥。
 
+[让 AI 帮我安装](#ai-辅助安装) · [手动安装](#获取源码和依赖)
+
 ## 选择使用方式
 
 | 我想做什么 | Gemini 密钥 | 连接方式 |
@@ -19,6 +21,72 @@
 | 从 ChatGPT 等远程客户端访问 | 取决于所用引擎 | [远程接入](mcp/README.md#remote-access)，需要客户端可访问的 HTTPS 地址和认证 |
 
 本机取帧不会调用 Gemini。客户端可能把图片发送给它使用的云端模型，处理私密视频前请先确认数据去向。网络视频仍可能需要下载。
+
+## AI 辅助安装
+
+**第一次用，先选 1。** 展开下方提示词，复制给能在你电脑上操作文件、运行命令的 AI 助手（如 Codex、Claude Code 或 Cursor）。装好后按需选 2 或 3，接入 ChatGPT 不要求先配置 Gemini。也可以[手动安装](#获取源码和依赖)。
+
+<details>
+<summary><strong>1 · 在电脑上试用</strong>（无需域名或 Gemini 密钥）</summary>
+
+~~~text
+我是新手，请直接帮我安装 VidInspect MCP，遇到问题先自行排查。
+打开 https://github.com/wfwq199/vidinspect-mcp/releases/latest
+下载文件名以 -MIT-Source.zip 结尾的源码包和 SHA256SUMS.txt，核对校验值后解压到独立目录。
+
+按 README 检查并补齐 Python（推荐 3.12）、FFmpeg 和 ffprobe。
+在 mcp/.venv 安装依赖，保留已有配置。不要开通付费功能或公网服务。
+在 Windows 上检查 Tkinter，配置桌面管理器，为 manager/start-manager.cmd 创建桌面快捷方式。
+若当前客户端支持本机 MCP，先备份配置，再按 README 用绝对路径添加 vidinspect，保留其他服务。
+
+运行 vidinspect-check --strict。用 FFmpeg 生成一段 6 秒测试视频，不要读取我的私人视频。
+在已连接的客户端调用 check_environment，再用 zoom_in_frames 从前 5 秒取 4 帧，
+设 pad_sec=0，确认收到拼图。仅用 Windows 管理器时，在“关键帧”中验证取帧。
+告诉我安装位置、启动方式、测试视频路径和验证结果。如果需要重启客户端或授权，
+请告诉我下一步点哪里，把还没测的项目明确列出来。
+~~~
+
+</details>
+
+<details>
+<summary><strong>2 · 用 Gemini 分析画面和声音</strong>（需要 Gemini 密钥，无需域名）</summary>
+
+可在 [Google AI Studio](https://aistudio.google.com/apikey) 管理密钥。Gemini 会收到提交的素材，请先用测试视频。
+
+~~~text
+请在已安装的 VidInspect MCP 中配置 Gemini Free，保留其他设置。
+先帮我确认选用的项目是否启用了计费。已启用或无法确认时先停下，不要发请求。
+指导我自己在 Windows 管理器的“模型与 API”中选择 free 并输入密钥，
+或在本机 mcp/.env 中填写 GEMINI_API_KEY_FREE，确认 VIDEO_MCP_DEFAULT_ENGINE=auto。
+不要让我把密钥发到聊天中，不要输出密钥或整个配置文件。
+说明哪些操作会向 Gemini 发送数据，等我同意后再验证密钥或提交测试视频。
+按需重启客户端。只用 Free 测试，失败时告诉我原因，不要自动重试或切换 Paid。
+~~~
+
+</details>
+
+<details>
+<summary><strong>3 · 从 ChatGPT 远程访问</strong>（需要在线主机、稳定的 HTTPS 地址和认证）</summary>
+
+先看 [ChatGPT 自定义 MCP 说明](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt)，确认账号和工作区允许添加。运行 MCP 的电脑需保持开机联网。
+
+**想在手机上使用？** 建议先在网页端添加并授权，再在手机上用同一账号和工作区新建对话，发送“请用 VidInspect 调用 `check_environment`，告诉我检查结果”。收到工具返回的环境报告即可确认手机端能调用。
+
+- 已有可用的 HTTPS 地址就不必用 Cloudflare。用 [Cloudflare Tunnel 发布固定地址](https://developers.cloudflare.com/tunnel/get-started/) 需要已接入 Cloudflare 的域名，可以用现有域名的子域名。
+- [Quick Tunnel](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/) 无需自备域名，但地址随机，且不支持 SSE，仅适合临时测试。
+
+~~~text
+请按 VidInspect MCP 的 mcp/README.md 中 Remote access 一节，帮我接入 ChatGPT。
+先确认我的账号有添加自定义 MCP 的入口，再检查现有 HTTPS 地址和运行环境。
+如果需要 Cloudflare Tunnel，请列出域名、账号和可能的费用。不要代购或直接开放公网访问。
+先说明部署方案、数据访问范围和关闭方法，等我确认后再部署。
+使用 OAuth 和 HTTPS，保留出站检查，禁用远程本地文件访问，不转发免认证端口。
+指导我在本机设置私密口令，不在聊天中展示凭据。把正确的 /mcp 地址告诉我，
+带我在 ChatGPT 网页端完成授权并调用 check_environment。只有收到工具结果才算连通。
+若我还要在手机上使用，请指导我单独验证。无法验证时请如实说明。
+~~~
+
+</details>
 
 ![视频分析页，选择文件、画质和时间范围](docs/images/video-analysis.png)
 
