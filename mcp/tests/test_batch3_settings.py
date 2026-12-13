@@ -8,9 +8,9 @@ from video_mcp import analysis_preferences as prefs
 
 
 @pytest.mark.parametrize("value,field", [("{","JSON"), ("[]","JSON"),
-    ('{"profile_analysis":{"free":{"video_fps":"private"}}}',"profile_analysis.free.video_fps"),
-    ('{"media_resolution":"private"}',"media_resolution"),
-    ('{"gemini_profiles":{"paid_enabled":"private"}}',"gemini_profiles")])
+    ('{"profile_analysis":{"free":{"video_fps":"sensitive-fixture-value"}}}',"profile_analysis.free.video_fps"),
+    ('{"media_resolution":"sensitive-fixture-value"}',"media_resolution"),
+    ('{"gemini_profiles":{"paid_enabled":"sensitive-fixture-value"}}',"gemini_profiles")])
 def test_t25_corruption_same_failure_and_no_overwrite(tmp_path, monkeypatch, value, field):
     svc, _, _ = fixture(tmp_path, None, monkeypatch)
     path = tmp_path / "runtime_prefs.json"
@@ -21,7 +21,7 @@ def test_t25_corruption_same_failure_and_no_overwrite(tmp_path, monkeypatch, val
             action()
         errors.append(str(error.value))
     assert len(set(errors)) == 1 and field in errors[0] and str(path) in errors[0]
-    assert "private" not in errors[0] and "Error" in errors[0]
+    assert "sensitive-fixture-value" not in errors[0] and "Error" in errors[0]
     assert path.read_text() == value
 
 

@@ -8,7 +8,7 @@ import logging
 import math
 from pathlib import Path
 import sqlite3
-from time import monotonic
+from time import monotonic, sleep
 
 from .gemini_diagnostics import GeminiDiagnostics, GeminiRequestError, diagnostic_id, safe_identifier
 from .gemini_profiles import ProfileError, quota_exhausted
@@ -69,7 +69,20 @@ class Usage:
                 with db:
                     db.execute("BEGIN IMMEDIATE")
                     self._initialize(db)
-            if db.execute("PRAGMA journal_mode=WAL").fetchone()[0] != "wal":
+            # Concurrent first opens can hit SQLITE_BUSY immediately while
+            # switching journal modes. Only retry this pragma, outside any transaction.
+            deadline = monotonic() + DATABASE_TIMEOUT_SEC
+            for attempt in range(5):
+                try:
+                    mode, = db.execute("PRAGMA journal_mode=WAL").fetchone()
+                    break
+                except sqlite3.OperationalError as exc:
+                    delay = 0.02 * (2 ** attempt)
+                    if (getattr(exc, "sqlite_errorcode", None) != sqlite3.SQLITE_BUSY
+                            or attempt == 4 or monotonic() + delay >= deadline):
+                        raise
+                    sleep(delay)
+            if mode != "wal":
                 raise sqlite3.OperationalError("Could not enable WAL for the Gemini usage database.")
         except BaseException:
             db.close()

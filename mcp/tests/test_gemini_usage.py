@@ -104,6 +104,36 @@ def test_usage_opens_fresh_database_concurrently(tmp_path):
         assert list(pool.map(read_schema, range(16))) == [(1, "wal", 0)] * 16
 
 
+@pytest.mark.parametrize("code,failures,expected_calls", [
+    (sqlite3.SQLITE_BUSY, 1, 2),
+    (sqlite3.SQLITE_BUSY, 10, 5),
+    (sqlite3.SQLITE_READONLY, 1, 1),
+])
+def test_wal_setup_retries_only_transient_contention(tmp_path, monkeypatch, code, failures, expected_calls):
+    connect = sqlite3.connect
+    attempts = []
+
+    class ContendedConnection(sqlite3.Connection):
+        def execute(self, sql, *args):
+            if sql == "PRAGMA journal_mode=WAL":
+                attempts.append(sql)
+                if len(attempts) <= failures:
+                    error = sqlite3.OperationalError("WAL fixture")
+                    error.sqlite_errorcode = code
+                    raise error
+            return super().execute(sql, *args)
+
+    monkeypatch.setattr(sqlite3, "connect", lambda *a, **kw: connect(*a, **kw, factory=ContendedConnection))
+    if failures < expected_calls:
+        with closing(Usage(tmp_path).connect()) as db:
+            assert db.execute("PRAGMA journal_mode").fetchone() == ("wal",)
+            assert db.execute("SELECT count(*) FROM requests").fetchone() == (0,)
+    else:
+        with pytest.raises(sqlite3.OperationalError, match="WAL fixture"):
+            Usage(tmp_path).connect()
+    assert len(attempts) == expected_calls
+
+
 def test_usage_rejects_an_unknown_version(tmp_path):
     path = tmp_path / "gemini_usage.sqlite3"
     with closing(sqlite3.connect(path)) as db:

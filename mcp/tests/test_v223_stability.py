@@ -96,13 +96,16 @@ def test_long_analysis_returns_before_download_and_survives_disconnect(tmp_path,
     client.files.upload = upload
     client.models.generate_content = generate
     service = VideoMCPService(service.settings, runner=run)
+    # Allow for scheduling and HTTP startup on shared runners. The worker
+    # waits for an explicit release after submission, with a 10 s safety timeout.
+    request_timeout = 5
 
     async def check(url):
         async def invoke(name, args):
             async with streamable_http_client(url) as (read, write):
                 async with ClientSession(read, write) as session:
                     await session.initialize()
-                    return await session.call_tool(name, args, read_timeout_seconds=2)
+                    return await session.call_tool(name, args, read_timeout_seconds=request_timeout)
 
         async def progress(task_id):
             result = await invoke("get_video_analysis_progress", {"task_id": task_id})
@@ -112,7 +115,8 @@ def test_long_analysis_returns_before_download_and_survives_disconnect(tmp_path,
         began = monotonic()
         accepted = await invoke("inspect_video", {"source": source})
         submit_elapsed = monotonic() - began
-        assert not accepted.is_error and submit_elapsed < 2
+        assert not accepted.is_error and submit_elapsed < request_timeout
+        assert not media_calls and not gates["redirect_validation"][1].is_set()
         task_id = json.loads(accepted.content[0].text)["task_id"]
         try:
             assert await asyncio.to_thread(gates["redirect_validation"][0].wait, 3)
