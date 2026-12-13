@@ -1,0 +1,3 @@
+# Compatibility entry point. Run from mcp/ with pip install -r requirements.txt.
+# Dependency versions and platform markers are maintained in pyproject.toml.
+.

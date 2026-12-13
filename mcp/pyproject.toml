@@ -1,0 +1,48 @@
+[build-system]
+requires = ["setuptools>=77.0.3"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vidinspect-mcp"
+version = "1.0.0"
+description = "MCP server for Gemini video analysis, local subtitle and audio analysis, timelines and keyframe inspection."
+authors = [{name = "VidInspect MCP contributors"}]
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+keywords = ["mcp", "video", "gemini", "multimodal", "keyframes"]
+classifiers = [
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Multimedia :: Video",
+]
+dependencies = [
+    "mcp>=2.3.0,<3",
+    "google-genai>=3.3.0",
+    "Pillow>=10.0.0",
+    "yt-dlp>=2025.1.1",
+    "pywin32>=306; sys_platform == 'win32'",
+]
+
+[project.urls]
+Homepage = "https://github.com/wfwq199/vidinspect-mcp"
+Repository = "https://github.com/wfwq199/vidinspect-mcp"
+Issues = "https://github.com/wfwq199/vidinspect-mcp/issues"
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+    "httpx>=0.27.0",
+]
+
+[project.scripts]
+vidinspect-mcp = "video_mcp.server:main"
+vidinspect-check = "video_mcp.check_cli:main"
+
+[tool.setuptools.package-data]
+video_mcp = ["gemini_prices.json"]
+
+[tool.setuptools.packages.find]
+include = ["video_mcp*"]

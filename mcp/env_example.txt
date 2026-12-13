@@ -1,0 +1,59 @@
+# Copy this file to .env and fill in your keys as needed.
+
+# Optional Gemini Developer API keys from separate Free and Paid projects.
+# Enable each Profile and set Paid budgets in the Manager's Models & API panel.
+# Free is the default. Paid requires api_profile='paid' and paid_authorized=true after user approval.
+GEMINI_API_KEY_FREE=
+GEMINI_API_KEY_PAID=
+
+# Default native audio/video model for each Profile.
+GEMINI_VIDEO_MODEL_FREE=gemini-4-hydrogen
+GEMINI_VIDEO_MODEL_PAID=gemini-4-hydrogen
+
+# Default engine when inspect_video(engine='default') is called: auto | local | gemini
+# Tip: set to 'local' to use the local engine even when a Gemini Profile is configured,
+# and explicitly ask for engine='gemini' when you want full audio/BGM analysis.
+VIDEO_MCP_DEFAULT_ENGINE=auto
+
+# Default Gemini media resolution. Choose low, medium or high.
+VIDEO_MCP_MEDIA_RESOLUTION=medium
+VIDEO_MCP_THINKING_LEVEL=auto
+
+# Local cache directory for video timeline reports, subtitles, uploads, and extracted frames.
+VIDEO_MCP_CACHE_DIR=.video_mcp_cache
+
+# Existing inline report and page size setting. Keep for clients using cursor or legacy offsets.
+VIDEO_MCP_INLINE_CHAR_LIMIT=6000
+
+# Optional upstream for video URL checks and downloads. Replace the sample HTTP(S) proxy port.
+# VIDEO_MCP_UPSTREAM_PROXY=http://127.0.0.1:7890
+# NO_PROXY matches go direct. Otherwise this setting precedes HTTPS_PROXY / HTTP_PROXY.
+# Public DNS answers are required locally even with a proxy. Restart MCP after editing.
+# See "Video proxy and DNS" in mcp/README.md. Keep proxy credentials private.
+
+# Optional browser name for yt-dlp cookie reuse (e.g., chrome, edge, firefox) when fetching Bilibili/YouTube.
+YTDLP_COOKIES_FROM_BROWSER=
+
+# Public HTTPS base URL for ChatGPT Web OAuth discovery and private video upload links.
+# Example: https://video.example.com
+VIDEO_MCP_PUBLIC_BASE_URL=
+
+# Recommended for ChatGPT Web custom MCP (OAuth 2.1 auto-discovery + single-user approval page).
+VIDEO_MCP_OAUTH_PASSCODE=
+
+# Optional predefined OAuth client credentials (for ChatGPT "Advanced OAuth Settings"; leave empty for DCR).
+VIDEO_MCP_OAUTH_CLIENT_ID=
+VIDEO_MCP_OAUTH_CLIENT_SECRET=
+
+# Optional static Bearer token for gateway/API callers (not used directly in ChatGPT Web OAuth UI).
+VIDEO_MCP_AUTH_TOKEN=
+
+# Optional semicolon/comma-separated list of local directories allowed for video inspection.
+# In streamable-http mode, arbitrary local paths are disabled by default (URL + upload:<id> only).
+VIDEO_MCP_ALLOWED_MEDIA_DIRS=
+
+# STDIO local file access. For HTTP use --disable-local-files to deny local paths.
+VIDEO_MCP_ALLOW_LOCAL_FILES=1
+
+# Exact callback required when a predefined OAuth client ID is configured.
+# VIDEO_MCP_OAUTH_CLIENT_REDIRECT_URI=https://example.invalid/callback

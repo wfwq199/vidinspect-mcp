@@ -1,0 +1,29 @@
+name: Bug report · 问题反馈
+description: Report reproducible, non-sensitive issues · 反馈可复现的普通问题
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **公开内容请先脱敏。切勿上传 .env、密钥、Cookie、账本 gemini_usage.sqlite3、上传票据、带参数的链接或原始报告。**
+        **Remove secrets and personal data. Do not attach credentials, databases, upload URLs or raw reports.**
+        安全问题请按 SECURITY.md 私下报告。Follow SECURITY.md for private reporting.
+  - type: input
+    id: environment
+    attributes:
+      label: Version, OS, Python and MCP client · 版本、系统、Python 与客户端
+      placeholder: "1.0.0 / Windows / Python 3.12 / STDIO"
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Reproduction with synthetic data · 使用示例数据的复现步骤
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Expected and actual results · 预期与实际结果
+      description: Include the error code or diagnostic ID only if safe to share. 请只附脱敏后的错误码或诊断编号。
+    validations:
+      required: true
