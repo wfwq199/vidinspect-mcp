@@ -39,3 +39,22 @@ async def await_analysis(call_tool, arguments):
         return False, data
     assert data["status"] in ("queued", "running")
     return False, await task_outcome(call_tool, data["task_id"])
+
+
+def fixture_download(url, directory, *, runner=None):
+    """Exercise production storage and routing using mock video bytes and an explicit probe."""
+    from subprocess import CompletedProcess
+    from video_mcp.config import Settings
+    from video_mcp.media import default_command_runner
+    from video_mcp.url_fetcher import MediaTarget, download_video
+
+    def commands(args):
+        if args[0] == "ffprobe":
+            stream = dict(codec_type="video", codec_name="h264", width=96, height=64, duration=1)
+            return CompletedProcess(args, 0, json.dumps({"streams": [stream]}), "")
+        return (runner or default_command_runner)(args)
+
+    settings = Settings("test", directory, 6000, "", "ffmpeg", "ffprobe", "yt-dlp")
+    copy = download_video(settings, url, MediaTarget(directory), commands, purpose="frames")
+    assert copy.tracks == "unknown" and copy.supports("frames") and not copy.supports("analysis")
+    return copy.path

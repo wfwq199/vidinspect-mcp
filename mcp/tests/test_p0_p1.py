@@ -174,13 +174,12 @@ def test_focus_does_not_override_profile_default(tmp_path, monkeypatch):
     assert calls == [("free", HYDROGEN), ("free", HYDROGEN), ("free", FLASH)]
 
 
-def test_legacy_model_settings_keep_other_profile_parameters(tmp_path, monkeypatch):
+def test_inherited_model_keeps_other_profile_parameters(tmp_path, monkeypatch):
     calls = []
     service, media, _ = fixture(tmp_path, report_caller(calls), monkeypatch)
     path = tmp_path / "runtime_prefs.json"
     path.write_text(json.dumps({
-        "gemini_video_model": "gemini-2.5-flash",
-        "profile_analysis": {"free": {"gemini_video_model": "auto", "video_fps": 3},
+        "profile_analysis": {"free": {"video_fps": 3},
                              "paid": {"gemini_video_model": NEON}},
     }), encoding="utf-8")
     settings = replace(service.settings, gemini_video_model_free=FLASH)
@@ -205,7 +204,7 @@ def test_profile_default_native_url_does_not_download_to_select_model(tmp_path, 
     def unexpected_download(*_a, **_kw):
         raise AssertionError("Using the Profile default must not download the video")
 
-    monkeypatch.setattr("video_mcp.service.download_video", unexpected_download)
+    monkeypatch.setattr("video_mcp.url_fetcher.download_video", unexpected_download)
     result = service.inspect_video(url)
     assert result["effective_analysis"]["gemini_video_model"] == HYDROGEN
     assert calls == [("free", HYDROGEN)]

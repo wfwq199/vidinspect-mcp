@@ -4,6 +4,7 @@ from subprocess import CompletedProcess
 
 import pytest
 
+from conftest import fixture_download
 from video_mcp import url_fetcher
 from video_mcp.tool_diagnostics import tool_error, traced
 
@@ -36,7 +37,7 @@ def test_download_failure_keeps_evidence_and_tool_id(tmp_path, capsys, public_me
 
     @traced
     def inspect_video():
-        return url_fetcher.download_video(SOURCE, tmp_path, runner=runner)
+        return fixture_download(SOURCE, tmp_path, runner=runner)
 
     with pytest.raises(RuntimeError) as caught:
         inspect_video()
@@ -60,7 +61,7 @@ def test_download_process_exception_has_no_exit_status(tmp_path, capsys, public_
         raise OSError("connection reset token=private-value")
 
     with pytest.raises(OSError) as caught:
-        url_fetcher.download_video(SOURCE, tmp_path, runner=runner)
+        fixture_download(SOURCE, tmp_path, runner=runner)
     response = json.loads(tool_error(caught.value, SOURCE))
     row = read_diagnostic(capsys)
     assert row["diagnostic_id"] == response["diagnostic_id"] and response["retryable"] is False
@@ -74,7 +75,7 @@ def test_missing_download_after_exit_zero_preserves_process_receipt(tmp_path, ca
         return CompletedProcess(argv, 0, "", "WARNING: output file unavailable")
 
     with pytest.raises(FileNotFoundError) as caught:
-        url_fetcher.download_video(SOURCE, tmp_path, runner=runner)
+        fixture_download(SOURCE, tmp_path, runner=runner)
     response = json.loads(tool_error(caught.value, SOURCE))
     row = read_diagnostic(capsys)
     assert row["diagnostic_id"] == response["diagnostic_id"] and response["retryable"] is False

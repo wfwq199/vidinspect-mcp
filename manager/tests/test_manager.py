@@ -84,7 +84,7 @@ class ManagerTests(unittest.TestCase):
                    "src/video_manager/__init__.py": b"existing"}
             new = {**old, "manager.py": b"updated", "src/video_manager/new.py": b"new"}
             release.replace_managed(root, old, {})
-            notes = {name: b"private-note" for name in release.LEGACY_DOCS}
+            notes = {"notes.md": b"private-note"}
             for name, data in notes.items():
                 (root / name).write_bytes(data)
             self.assertEqual(release.managed_files(root), old)
@@ -92,7 +92,6 @@ class ManagerTests(unittest.TestCase):
             release.write_zip(legacy, {**old, **notes})
             with self.assertRaises(ValueError):
                 release.verify_zip(legacy, release.sha256(legacy))
-            self.assertEqual(release.verify_zip(legacy, release.sha256(legacy), rollback=True), old)
             backup, checksum = release.snapshot(root, release.managed_files(root))
             release.replace_managed(root, new, old)
             self.assertEqual(release.managed_files(root), new)

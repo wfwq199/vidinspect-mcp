@@ -20,7 +20,7 @@ _DAY = 86400
 _RECEIPT_RETENTION = 7 * _DAY
 _RESULT_FIELDS = (
     "analysis_key", "segment_index", "cache_key", "cache_hit", "effective_analysis",
-    "api_requests", "api_token_usage", "estimated_cost_usd", "result_status", "error", "window_status",
+    "api_requests", "api_token_usage", "estimated_cost_usd", "result_status", "audio_analysis", "error", "window_status",
 )
 
 
@@ -84,9 +84,9 @@ class AnalysisTasks:
         self._workers_started = False
         self._next_cleanup = 0
 
-    def would_queue(self, identity):
+    def try_cache_first(self, identity, *, planned):
         with self._lock:
-            return identity not in self._active and len(self._active) >= _WORKERS
+            return identity not in self._active and (planned or len(self._active) >= _WORKERS)
 
     def _publish(self, task):
         # Called under _lock. An ID cannot escape before another process can query it.
@@ -239,6 +239,8 @@ class AnalysisTasks:
             if task.lease is not None:
                 with task.lease:
                     outcome = {key: result[key] for key in _RESULT_FIELDS if key in result}
+                    if result.get("result_status") == "partial":
+                        outcome.update({key: result[key] for key in ("engine_used", "markdown", "warnings")})
                     outcome.update(task_id=task.task_id, status=result["status"], elapsed_sec=result["elapsed_sec"])
                     try:
                         _write_status(path, outcome)

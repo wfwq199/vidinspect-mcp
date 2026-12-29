@@ -1,6 +1,6 @@
 """Shared request accounting for explicit Paid Profiles."""
 
-from contextlib import closing
+from contextlib import closing, contextmanager, nullcontext
 from dataclasses import asdict
 from datetime import datetime
 import json
@@ -55,14 +55,23 @@ def rates(root, model, day):
         raise ProfileError(f"Missing or invalid USD pricing for {model}.") from exc
 
 
+class LedgerUnavailable(ProfileError):
+    """Accounting is unavailable, independently of permission to use a model."""
+
+
 class Usage:
-    def __init__(self, root, *, paid_authorized=False, current_profiles=None):
+    def __init__(self, root, *, paid_authorized=False, current_policy=None, private=False):
+        self.private = private
         self.root = root
         self.paid_authorized = paid_authorized
-        self.current_profiles = current_profiles
+        self.current_policy = current_policy
+        self.media = None  # The selected URL copy also governs every clip derived from it.
 
     def connect(self):
-        self.root.mkdir(parents=True, exist_ok=True)
+        try:
+            self.root.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise LedgerUnavailable("Cannot open the Gemini usage directory.") from exc
         db = sqlite3.connect(self.root / "gemini_usage.sqlite3", timeout=DATABASE_TIMEOUT_SEC)
         try:
             if db.execute("PRAGMA user_version").fetchone()[0] != USAGE_SCHEMA_VERSION:
@@ -95,7 +104,7 @@ class Usage:
         if version == USAGE_SCHEMA_VERSION:
             return
         if version or db.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone():
-            raise ProfileError("Unsupported Gemini usage database schema. Initialize an empty cache directory.")
+            raise LedgerUnavailable("Unsupported Gemini usage database schema. Initialize an empty cache directory.")
         db.execute("""CREATE TABLE requests (
             id INTEGER PRIMARY KEY, day TEXT NOT NULL, profile TEXT NOT NULL, model TEXT NOT NULL,
             status TEXT NOT NULL, reserved_micro INTEGER NOT NULL, cost_micro INTEGER,
@@ -110,15 +119,25 @@ class Usage:
         )""")
         db.execute(f"PRAGMA user_version={USAGE_SCHEMA_VERSION}")
 
-    def _check_paid(self, db, day, model, policy):
+    @contextmanager
+    def _submission(self, profile, model, policy):
+        """Serialize the decision with source updates, never with model I/O."""
+        with self.media.submission() if self.media else nullcontext():
+            yield self.current_policy(profile, model) if self.current_policy else policy
+
+    def authorize(self, profile, model, policy):
+        """Check the current permission and Paid budget without starting a generation."""
+        try:
+            ledger = closing(self.connect()) if profile == "paid" else nullcontext()
+            with ledger as db, self._submission(profile, model, policy) as current:
+                if db is not None:
+                    self._check_paid(db, datetime.now().astimezone().date().isoformat(), current)
+        except (sqlite3.Error, LedgerUnavailable) as exc:
+            raise ProfileError("Paid budget unverified: configuration or ledger unavailable.") from exc
+
+    def _check_paid(self, db, day, policy):
         if self.paid_authorized is not True:
             raise ProfileError("Paid analysis requires explicit user authorization.")
-        if self.current_profiles:
-            profiles = self.current_profiles()
-            if profiles.select("paid") is None:
-                raise ProfileError("Paid Profile is unavailable under the current Manager policy.")
-            profiles.require_enabled_model(model)
-            policy = profiles.policy
         if not policy or policy.get("paid_enabled") is not True:
             raise ProfileError("Paid Profile is not explicitly enabled.")
         if db.execute("SELECT 1 FROM requests WHERE profile='paid' AND status='pending' LIMIT 1").fetchone():
@@ -136,23 +155,17 @@ class Usage:
             if (total or 0) >= math.floor(limit * 1_000_000):
                 raise ProfileError(f"Recorded Paid costs reached the configured {field[:-4]} budget.")
 
-    def preflight_paid(self, model, policy):
-        # Stop before upload as well as at the final, transactional generation gate.
-        try:
-            with closing(self.connect()) as db:
-                self._check_paid(db, datetime.now().astimezone().date().isoformat(), model, policy)
-        except (sqlite3.Error, OSError, ValueError, TypeError) as exc:
-            raise ProfileError("Paid budget unverified: configuration or ledger unavailable.") from exc
-
     def begin(self, day, profile, model, policy, *, event_id=None):
         with closing(self.connect()) as db, db:
-            if profile == "paid":
-                db.execute("BEGIN IMMEDIATE")
-                self._check_paid(db, day, model, policy)
-            # Schema v1 requires this column on historical ledgers. New requests hold nothing.
-            cursor = db.execute("""INSERT INTO requests(day,profile,model,status,reserved_micro,diagnostic_id)
-                                   VALUES(?,?,?,'pending',0,?)""", (day, profile, model, event_id))
-            return cursor.lastrowid
+            # Wait for other writers before deciding, including for Free.
+            db.execute("BEGIN IMMEDIATE")
+            with self._submission(profile, model, policy) as current:
+                if profile == "paid":
+                    self._check_paid(db, day, current)
+                # The pending row marks the local decision. No SDK call under either lock.
+                cursor = db.execute("""INSERT INTO requests(day,profile,model,status,reserved_micro,diagnostic_id)
+                                       VALUES(?,?,?,'pending',0,?)""", (day, profile, model, event_id))
+                return cursor.lastrowid
 
     def finish(self, request, status, tokens, cost, seconds, *, diagnostic=None):
         output = output_tokens(tokens)
@@ -239,11 +252,11 @@ def generate(client, model, contents, config, *, profile, policy, usage):
     ledger_failure = None
     try:
         request = usage.begin(day, profile.name, model, policy, event_id=event_id) if usage else None
-    except (sqlite3.Error, OSError, ProfileError, ValueError, TypeError) as exc:
+    except (sqlite3.Error, LedgerUnavailable) as exc:
         if profile.name == "paid":
-            if isinstance(exc, ProfileError):
-                raise
             raise ProfileError("Paid budget unverified: configuration or ledger unavailable.") from exc
+        # A failed open or BEGIN can precede the decision. Only accounting is optional.
+        usage.authorize(profile.name, model, policy)
         ledger_failure = diagnostics.failure("usage_ledger", exc, began)
         request = None
     began = monotonic()

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import base64
+import asyncio
+import time
 import copy
 import hmac
 import html
@@ -19,10 +21,12 @@ from .uploads import (
     UploadAlreadyConsumedError,
     UploadManager,
 )
-from .web_login import SingleUserOAuthProvider
+from .web_login import OAuthStateWriteError, SingleUserOAuthProvider
+from .native_delivery import event
 
 _UPLOAD_ROUTE_RE = re.compile(r"^/upload/(?P<upload_id>[0-9a-f]{32})$")
 _LOGGER = logging.getLogger(__name__)
+_VIDEO_ROUTE = re.compile(r"/v/([A-Za-z0-9_-]{43})/video\.mp4")
 _LOG_QUERY_RE = re.compile(r"(\s(?:/[^\s?]*))\?[^\s\"']+")
 
 
@@ -54,7 +58,14 @@ def _access_filter():
         return summary
 
 
-def build_redacted_uvicorn_log_config() -> dict[str, Any]:
+class PrivateTransportLog(logging.Handler):
+    """The event loop can report socket resets outside the ASGI request handler."""
+
+    def emit(self, record):
+        event("transport_error" if record.levelno >= logging.ERROR else "transport_warning")
+
+
+def build_redacted_uvicorn_log_config(*, private=False) -> dict[str, Any]:
     """Build a Uvicorn logging dictConfig that attaches RedactingAccessLogFilter to uvicorn.access."""
     try:
         from uvicorn.config import LOGGING_CONFIG  # type: ignore
@@ -80,7 +91,92 @@ def build_redacted_uvicorn_log_config() -> dict[str, Any]:
         }
     cfg.setdefault("filters", {})["redact_query"] = {"()": _access_filter}
     cfg["loggers"]["uvicorn.access"]["filters"] = ["redact_query"]
+    if private:
+        # Uvicorn's raw request targets and exception traces can both contain capabilities.
+        # Only the application's allow-listed event fields are useful on this listener.
+        cfg["handlers"]["private"] = {"()": PrivateTransportLog, "level": "WARNING"}
+        for name in ("uvicorn", "uvicorn.access", "uvicorn.error", "asyncio", "mcp", "video_mcp",
+                     "httpx", "httpcore", "httpx2", "httpcore2"):
+            cfg["loggers"][name] = {"handlers": ["private"], "level": "WARNING", "propagate": False}
     return cfg
+
+
+def _byte_range(raw, size):
+    if raw is None:
+        return 0, size - 1
+    match = re.fullmatch(rb"bytes=(\d{0,20})-(\d{0,20})", raw.strip(), re.I)
+    if not match:
+        return None
+    first, last = match.groups()
+    if not first:
+        if not last or not int(last):
+            return None
+        return max(0, size - int(last)), size - 1
+    start = int(first)
+    end = min(size - 1, int(last)) if last else size - 1
+    return (start, end) if start <= end else None
+
+
+async def _disconnect(receive):
+    while (await receive())["type"] != "http.disconnect":
+        pass
+
+
+async def _serve_media(delivery, key, method, raw_range, receive, send):
+    began = time.monotonic()
+    headers = [(b"cache-control", b"private, no-store"), (b"referrer-policy", b"no-referrer"),
+               (b"x-vidinspect-media", b"1"), (b"accept-ranges", b"bytes")]
+
+    async def start(status, length=0):
+        headers.append((b"content-length", str(length).encode()))
+        await send({"type": "http.response.start", "status": status, "headers": headers})
+        if length == 0 or method == "HEAD":
+            await send({"type": "http.response.body", "body": b""})
+
+    if method not in {"HEAD", "GET"}:
+        headers.append((b"allow", b"GET, HEAD"))
+        await start(405)
+        return
+    with delivery.open(key) as opened:
+        if opened is None:
+            event("unissued" if method == "HEAD" else "missing", method=method, status=404)
+            await start(404)
+            return
+        ticket, stream = opened
+        size = ticket.media.stamp[2]
+        span = _byte_range(raw_range, size)
+        if not span:
+            headers.append((b"content-range", f"bytes */{size}".encode()))
+            await start(416)
+            event("range", reference=ticket.reference, method=method, status=416)
+            return
+        first, last = span
+        status = 200 if raw_range is None else 206
+        headers.append((b"content-type", b"video/mp4"))
+        if status == 206:
+            headers.append((b"content-range", f"bytes {first}-{last}/{size}".encode()))
+        length = last - first + 1
+        event("request", reference=ticket.reference, method=method, status=status)
+        await start(status, length)
+        if method == "HEAD":
+            return
+        disconnected = asyncio.create_task(_disconnect(receive))
+        sent = 0
+        try:
+            stream.seek(first)
+            while sent < length:
+                chunk = await asyncio.to_thread(stream.read, min(length - sent, 256 * 1024))
+                if disconnected.done():
+                    return
+                if not chunk:
+                    raise OSError("Media read interrupted")
+                await send({"type": "http.response.body", "body": chunk, "more_body": sent + len(chunk) < length})
+                sent += len(chunk)
+        finally:
+            disconnected.cancel()
+            await asyncio.gather(disconnected, return_exceptions=True)
+            event("written" if sent == length else "interrupted", reference=ticket.reference,
+                  method=method, status=status, bytes=sent, elapsed_sec=round(time.monotonic() - began, 3))
 
 
 def _render_upload_page(
@@ -461,22 +557,24 @@ class VideoHttpASGIApp:
         oauth_provider: SingleUserOAuthProvider | None = None,
         upload_manager: UploadManager | None = None,
         service: Any = None,
+        delivery=None,
     ) -> None:
         self.app = mcp_app
         self.mcp_path = "/" + mcp_path.strip().lstrip("/")
         self._disable_host_check = disable_host_check
-        self._allowed_hosts = expand_allowed_hosts(allowed_hosts)
+        self.delivery = delivery
+        self._allowed_hosts = allowed_hosts if delivery else expand_allowed_hosts(allowed_hosts)
         self._static_secret = static_auth_token.strip().encode("utf-8") if static_auth_token.strip() else b""
         self.oauth = oauth_provider
         self.uploads = upload_manager
         self.service = service
 
-    async def _read_body(self, receive: Any, *, max_bytes: int = 2 * 1024 * 1024) -> bytes:
+    async def _read_body(self, receive: Any, *, max_bytes: int = 2 * 1024 * 1024) -> bytes | None:
         buf = bytearray()
         while True:
             event = await receive()
             if event.get("type") != "http.request":
-                break
+                return None  # Never process a partial body after http.disconnect.
             chunk = event.get("body", b"")
             if chunk:
                 buf.extend(chunk)
@@ -576,6 +674,11 @@ class VideoHttpASGIApp:
         if self.oauth is None:
             return False
 
+        def error(code, exc):
+            if self.delivery:
+                return {"error": code}
+            return {"error": code, "error_description": str(exc)}
+
         prm_scoped = f"/.well-known/oauth-protected-resource{self.mcp_path}"
         if method == "GET" and path in {"/.well-known/oauth-protected-resource", prm_scoped}:
             await self._send_json(send, 200, self.oauth.protected_resource_metadata())
@@ -591,11 +694,15 @@ class VideoHttpASGIApp:
         if method == "POST" and path == "/oauth/register":
             try:
                 raw = await self._read_body(receive, max_bytes=256 * 1024)
+                if raw is None:
+                    return True
                 payload = json.loads(raw.decode("utf-8"))
                 resp = self.oauth.register_client(payload)
                 await self._send_json(send, 201, resp)
+            except OAuthStateWriteError as exc:
+                await self._send_json(send, 503, error("temporarily_unavailable", exc))
             except Exception as exc:
-                await self._send_json(send, 400, {"error": "invalid_client_metadata", "error_description": str(exc)})
+                await self._send_json(send, 400, error("invalid_client_metadata", exc))
             return True
 
         if path == "/oauth/authorize":
@@ -605,11 +712,13 @@ class VideoHttpASGIApp:
                     page = self.oauth.render_authorize_page(params)
                     await self._send_html(send, 200, page)
                 except Exception as exc:
-                    await self._send_json(send, 400, {"error": "invalid_request", "error_description": str(exc)})
+                    await self._send_json(send, 400, error("invalid_request", exc))
                 return True
             if method == "POST":
                 try:
                     raw = await self._read_body(receive, max_bytes=128 * 1024)
+                    if raw is None:
+                        return True
                     form = {k: vals[0] for k, vals in parse_qs(raw.decode("utf-8"), keep_blank_values=True).items() if vals}
                     status, redirect_url, html_body = self.oauth.handle_authorize_submit(form)
                     if status == 302 and redirect_url:
@@ -617,12 +726,14 @@ class VideoHttpASGIApp:
                     else:
                         await self._send_html(send, status, html_body)
                 except Exception as exc:
-                    await self._send_json(send, 400, {"error": "invalid_request", "error_description": str(exc)})
+                    await self._send_json(send, 400, error("invalid_request", exc))
                 return True
 
         if method == "POST" and path == "/oauth/token":
             try:
                 raw = await self._read_body(receive, max_bytes=128 * 1024)
+                if raw is None:
+                    return True
                 ctype = headers.get(b"content-type", b"").decode("latin-1", errors="ignore").lower()
                 if "application/json" in ctype:
                     raw_obj = json.loads(raw.decode("utf-8"))
@@ -634,10 +745,12 @@ class VideoHttpASGIApp:
                     form, basic_client_id=basic_id, basic_client_cred=basic_secret
                 )
                 await self._send_json(send, 200, token_payload)
+            except OAuthStateWriteError as exc:
+                await self._send_json(send, 503, error("temporarily_unavailable", exc))
             except PermissionError as exc:
-                await self._send_json(send, 400, {"error": "invalid_grant", "error_description": str(exc)})
+                await self._send_json(send, 400, error("invalid_grant", exc))
             except Exception as exc:
-                await self._send_json(send, 400, {"error": "invalid_request", "error_description": str(exc)})
+                await self._send_json(send, 400, error("invalid_request", exc))
             return True
 
         return False
@@ -805,6 +918,8 @@ class VideoHttpASGIApp:
         if method == "POST":
             try:
                 raw = await self._read_body(receive, max_bytes=32 * 1024)
+                if raw is None:
+                    return True
                 ctype = headers.get(b"content-type", b"").decode("latin-1", errors="ignore").lower()
                 if "application/json" in ctype:
                     payload = json.loads(raw.decode("utf-8"))
@@ -910,6 +1025,16 @@ class VideoHttpASGIApp:
 
         if await self._handle_oauth_route(method, path, query, headers, receive, send):
             return
+
+        if self.delivery:
+            match = _VIDEO_ROUTE.fullmatch(path)
+            if match and not raw_qs:
+                ranges = [v for k, v in scope["headers"] if k.lower() == b"range"]
+                await _serve_media(self.delivery, match[1], method, b",".join(ranges) if ranges else None, receive, send)
+                return
+            if path not in (self.mcp_path, self.mcp_path + "/"):
+                await self._send_bytes(send, 404, b"", "text/plain")
+                return
 
         if await self._handle_upload_route(method, path, query, headers, receive, send):
             return

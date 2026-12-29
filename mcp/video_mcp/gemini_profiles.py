@@ -67,8 +67,12 @@ def normalize_policy(raw):
 
 def atomic_json(path: Path, payload: dict):
     temp = path.with_suffix(".json.tmp")
-    temp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    temp.replace(path)
+    try:
+        temp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        temp.replace(path)
+    except OSError:
+        temp.unlink(missing_ok=True)
+        raise
 
 
 @dataclass(frozen=True)
@@ -96,6 +100,8 @@ class GeminiProfiles:
     def __init__(self, settings, preferences_path: Path):
         from .analysis_preferences import read_preferences_file, runtime_preferences
 
+        self.settings = settings
+        self.path = preferences_path
         self.root = preferences_path.parent
         raw, self.policy = read_preferences_file(preferences_path)
         self.preferences = runtime_preferences(preferences_path, settings, raw)
@@ -144,8 +150,21 @@ class GeminiProfiles:
             }
         return result
 
-    def require_enabled_model(self, model):
+    def current_policy(self, profile, model):
+        """Refresh only authorization. Defaults and the selected Profile belong to the request."""
+        from .analysis_preferences import read_policy_file
+
+        _, policy = read_policy_file(self.path)
+        if not policy[f"{profile}_enabled"]:
+            raise ProfileError(f"{profile.title()} Profile is unavailable under the current Manager policy.")
+        self.require_enabled_model(model, policy)
+        keys = self.settings.gemini_keys()
+        if keys.get(profile) != self.credentials[profile].key or len(set(keys.values())) != len(keys):
+            raise ProfileError(f"{profile.title()} Profile credentials changed or are no longer distinct.")
+        return policy
+
+    def require_enabled_model(self, model, policy=None):
         model = model_id(model)
-        if model in self.policy["disabled_models"]:
+        if model in (policy or self.policy)["disabled_models"]:
             raise ProfileError(f"Gemini model {model} is disabled.")
         return model

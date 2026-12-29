@@ -1,8 +1,26 @@
 # VidInspect MCP 1.0.1
 
-VidInspect MCP serves eight video tools over STDIO and Streamable HTTP. Gemini analyzes images and native audio. The local engine uses subtitles and audio energy without sending video to Gemini. A URL can still require network access. For frame evidence, read the actual decoded frames with `zoom_in_frames`.
+VidInspect MCP serves eight video tools by default over STDIO and Streamable HTTP. Gemini analyzes images and native audio. The local engine uses subtitles and audio energy without sending video to Gemini. A URL can still require network access. For frame evidence, read the actual decoded frames with `zoom_in_frames`.
+
+### Experimental Chat delivery
+
+See the [single-origin setup and rollback guide](../docs/chat-delivery.md#english). The dedicated OAuth listener exposes five tools. Set `VIDEO_MCP_CHATGPT_DELIVERY` in the dedicated working directory’s `.env`. Use `off` to retain the original listener, `explicit` to allow only an explicit `engine="chatgpt"`, or `default` to deliver eligible BV requests when the engine is omitted or set to `default`. Each listener has one default across clients. The shared report engine still accepts only auto, local and gemini.
+
+The service expands a bare BV in `inspect_video`, `probe_video` and `zoom_in_frames`. Native delivery returns JSON text with `status=media_ready`, `engine=chatgpt`, `media_url`, `source_range_sec` and `next_action`. Continue viewing and listening in this turn. A time range guides the model and still grants the full file. Never echo the URL. Use the existing report flow below for local and Gemini requests. Existing fixed plans keep their bound copy. Read completed segments by cache key.
+
+Run `vidinspect-check --check-chat` with a configured project origin or pass the confirmed HTTPS origin as its argument. `--json` includes the attempt, stage, HTTP status and RPC code where available. Pass the same resource path as the server with `--mcp-path` if customized. The Chat check omits local file paths. The default local check remains offline. The unauthenticated check cannot verify tool registration or client understanding.
+
+With a dedicated Chat listener, its optional loopback endpoint cannot create upload tickets or link to settings. For local `result_status=partial`, use the returned `markdown` and `warnings`. A background task retains the same bounded outline for the normal seven-day task lifetime. It uses only subtitles from the current attempt, has no report key and preserves the earlier saved report. Ordinary URL downloads and private and anonymous BV downloads use the same audio checks. Conflicting audio declarations keep video-only copies limited to frames, including across restarts. One file record holds the measurements and the content digest when computed. Reusing the same copy avoids a new probe. Anonymous delivery alone needs no full-file hash. Probes, caption-only summaries and Manager previews can invalidate silence without downloading video. An outstanding conflict survives removal of the video alone and a failed replacement. New requests prefer the repaired copy. Check `audio_analysis` before reporting audio findings. Confirmed silence is `no_audio`. Missing or unexamined audio is `not_analyzed`. The client can repeat the original request after recovery. Do not switch engines or repeat a paid call automatically. See [recovery and revocation](../docs/chat-delivery.md#recovery-and-revocation).
+
+### Saved reports and new submissions
+
+Use `read_timeline_chunk(cache_key=...)` for the saved result. An analysis by URL checks the known copy within the current access context. The server retains earlier keys when the content changes. A normal hit does not poll the site. A cached report cannot establish that a site has kept the same video. After cleanup, the latest confirmed digest can still identify the matching report. Frame extraction, delivery and new model requests require eligible media.
+
+A pinned window retains its original media and selection. The worker checks the live Profile and model. It checks media eligibility and permission before each file upload and generation. A metadata observation can invalidate a silent copy while a clip is being encoded. If a change occurs after upload, the client attempts cleanup and stops before generation. A request that already started may finish. Check the original task, saved windows and receipts before deciding whether to continue. Paid calls require the original authorization and current budget.
 
 ## Install and check
+
+Start from a new project directory. Use its own `.env`, cache, grants and client entry. Launchers ignore inherited `VIDEO_MCP_*`, Gemini profile keys and model choices, and the browser cookie selector. Set these in this project’s `.env`. Paid starts disabled and the ledger covers this project alone.
 
 Install FFmpeg and ffprobe. Install a JavaScript runtime such as Deno if required by the sites you use with yt-dlp. From the MCP source directory, create a virtual environment. The Windows example uses Python 3.12.
 
@@ -32,7 +50,7 @@ The default check prints a report. Add --strict to exit with code 1 if Python, F
 For a local client such as Codex, use STDIO with the project interpreter. Replace these example paths with your installation paths.
 
 ```toml
-[mcp_servers.vidinspect]
+[mcp_servers.vidinspect_local]
 command = "C:/path/to/mcp/.venv/Scripts/python.exe"
 args = ["-m", "video_mcp.server", "--transport", "stdio"]
 cwd = "C:/path/to/mcp"
@@ -45,7 +63,7 @@ For a local STDIO server, merge the vidinspect entry below into the mcpServers o
 ~~~json
 {
   "mcpServers": {
-    "vidinspect": {
+    "vidinspect_local": {
       "command": "C:/path/to/mcp/.venv/Scripts/python.exe",
       "args": ["C:/path/to/mcp/stdio_server.py"]
     }
@@ -61,7 +79,7 @@ On Windows, use a private local NTFS directory for `VIDEO_MCP_CACHE_DIR`. FAT32 
 
 If `MEDIA_CACHE_ACCESS_DENIED` says the file is in use, close the application holding it and retry manually. Brief retries apply only to local file operations. No download or API call is repeated. Local `VIDEO_CACHE_DIAGNOSTIC` events include the operation and available OS error codes. Share only the diagnostic ID and error code when reporting an issue.
 
-For a permissions error, check which account runs the server and whether it can read this video. The upgrade leaves existing files unchanged. For an older inaccessible download, have the owner back it up and restore access to that file alone, or use a separate private cache for future downloads. Do not change permissions recursively or share the entire cache. A readable saved report does not prove that the media can be opened.
+For a permissions error, check which account runs the server and whether it can read this video. For an inaccessible download, have the owner back it up and restore access to that file alone, or use a separate private cache for future downloads. Do not change permissions recursively or share the entire cache. A readable saved report does not prove that the media can be opened.
 
 `FRAME_SAMPLING_FAILED` means FFmpeg could not sample frames. `MEDIA_PROCESSING_FAILED` means it could not prepare a segment. Check the source, FFmpeg and free disk space.
 
@@ -117,10 +135,10 @@ ChatGPT can show separate activity labels for checking video information, analys
 The tool descriptions guide the assistant to use manual checks by default. The client decides how to present shortcuts. Users can always ask for progress in the chat.
 
 1. Use an immediate result directly. The server waits up to 0.7 seconds. If the task is queued or running, keep its `task_id`, acknowledge submission and end the turn. When the user asks for progress, call `get_video_analysis_progress(task_id=...)` once. Each call waits up to 15 seconds and returns early on success or failure. If still pending, report the current stage and end the turn. Only poll continuously when the user explicitly requests automatic checks or asks to wait until completion. Stop on a terminal result. Never resubmit to check progress.
-2. To prepare physical windows, pass `adaptive_sampling=true` and optionally `segment_duration_sec` (default 120). Preparation can fetch media but makes no Gemini generation. Use the returned `analysis_key` and window list, either immediately or after task completion. Submit each authorized window with only that key and its one-based `segment_index`. Check coverage with `get_video_analysis_progress(analysis_key=...)`. The plan binds the media content, model and Profile.
+2. To prepare physical windows, pass `adaptive_sampling=true` and optionally `segment_duration_sec` (default 120). Preparation can fetch media but makes no Gemini generation. Use the returned `analysis_key` and window list, either immediately or after task completion. Submit each authorized window with only that key and its one-based `segment_index`. Check coverage with `get_video_analysis_progress(analysis_key=...)`. The plan binds the media content, model and Profile. Saved windows remain readable even when the copy is gone. Pending or refreshed windows require a qualified copy at the recorded location. If it becomes unusable, prepare the plan again with the same source and settings. Identical verified bytes can restore the binding and keep prior results. Different content gets a separate plan.
 3. Obtain approval before forcing a new generation with `force_refresh=true`. For a Paid window renew Paid authorization. For an explicitly overridden plan renew model authorization as well. Do not force-refresh plan creation.
-4. Read a saved result with `read_timeline_chunk(cache_key=...)`. Omit both times for report order. Start without a cursor or offset. When `next_cursor` is present and non-null, pass it as `cursor` with the same key and time selection. Rebuild fields in path order using zero-based indices. Append text fragments at their Unicode offsets up to the reported length. The legacy path starts with `content_offset=0` and follows `next_content_offset` while concatenating `content_text`. The example retains `VIDEO_MCP_INLINE_CHAR_LIMIT=6000` for compatibility.
-5. Read verified coverage separately from available content. Unverified chapters and plain text can still be useful. Old reports can be read by their original IDs subject to authorization. A failed empty response is never a successful cache hit.
+4. Read a saved result with `read_timeline_chunk(cache_key=...)`. Omit both times for report order. Start without a cursor or offset. When `next_cursor` is present and non-null, pass it as `cursor` with the same key and time selection. Rebuild fields in path order using zero-based indices. Append text fragments at their Unicode offsets up to the reported length. For very small inline limits, start with `content_offset=0` and follow `next_content_offset` while concatenating `content_text`. The example retains `VIDEO_MCP_INLINE_CHAR_LIMIT=6000`.
+5. Read verified coverage separately from available content. Unverified chapters and plain text can still be useful. Reports from this project can be read by their original IDs subject to authorization. A failed empty response is never a successful cache hit.
 
 ## Video proxy and DNS
 

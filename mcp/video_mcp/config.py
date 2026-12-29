@@ -10,13 +10,49 @@ from pathlib import Path
 DEFAULT_PROFILE_MODELS = {"free": "gemini-4-hydrogen", "paid": "gemini-4-hydrogen"}
 
 
+def use_project_settings() -> None:
+    """Start a CLI or worker from its own project .env, not another installation's environment."""
+    for key in list(os.environ):
+        if key.startswith(("VIDEO_MCP_", "GEMINI_API_KEY_", "GEMINI_VIDEO_MODEL_")) or key == "YTDLP_COOKIES_FROM_BROWSER":
+            del os.environ[key]
+
+
+def dotenv_snapshot(path: Path) -> bytes | None:
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
 def load_dotenv_file(env_path: Path, override: bool = False, *, apply: bool = True) -> dict[str, str]:
     """Parse a standard .env file without external dependencies."""
-    loaded: dict[str, str] = {}
     if not env_path.is_file():
-        return loaded
+        return {}
+    loaded = {}
+    for _, key, val in dotenv_entries(env_path.read_text(encoding="utf-8").splitlines()):
+        loaded[key] = val
+        if apply and (override or key not in os.environ):
+            os.environ[key] = val
+    return loaded
 
-    for raw_line in env_path.read_text(encoding="utf-8-sig").splitlines():
+
+def environment_key(name: str) -> str:
+    return name.upper() if os.name == "nt" else name
+
+
+def apply_project_defaults(target, values):
+    """Use the same name matching and first-set precedence in setup and at startup."""
+    for name, value in values.items():
+        key = environment_key(name)
+        if key not in PROFILE_KEYS.values():
+            target.setdefault(key, value)
+
+
+def dotenv_entries(lines):
+    """Return the original line index with each declaration so editors use the parser's decisions."""
+    for index, raw_line in enumerate(lines):
+        if index == 0:
+            raw_line = raw_line.removeprefix("\ufeff")
         line = raw_line.strip()
         if not line or line.startswith("#"):
             continue
@@ -31,10 +67,7 @@ def load_dotenv_file(env_path: Path, override: bool = False, *, apply: bool = Tr
             continue
         if len(val) >= 2 and val[0] == val[-1] and val[0] in {"'", '"'}:
             val = val[1:-1]
-        loaded[key] = val
-        if apply and (override or key not in os.environ):
-            os.environ[key] = val
-    return loaded
+        yield index, key, val
 
 
 def parse_bool_env(raw: str | None, *, default: bool = True) -> bool:
@@ -71,6 +104,22 @@ VALID_DEFAULT_ENGINES = ("auto", "gemini", "local")
 VALID_MEDIA_RESOLUTIONS = ("low", "medium", "high")
 VALID_THINKING_LEVELS = ("auto", "minimal", "low", "medium", "high", "xhigh")
 PROFILE_KEYS = {"free": "GEMINI_API_KEY_FREE", "paid": "GEMINI_API_KEY_PAID"}
+
+
+def project_profile_keys(paths):
+    """Resolve only project declarations, without masking them with the process environment."""
+    return profile_keys_from_values(load_dotenv_file(path, apply=False) for path in paths)
+
+
+def profile_keys_from_values(sources):
+    """Each file already keeps the last exact spelling. Use first nonempty environment name across files."""
+    keys = {}
+    for values in sources:
+        for name, value in values.items():
+            key = environment_key(name)
+            if key in PROFILE_KEYS.values() and value.strip():
+                keys.setdefault(key, value.strip())
+    return keys
 
 
 def normalize_default_engine(raw: str | None, *, default: str = "auto") -> str:
@@ -127,13 +176,10 @@ class Settings:
     gemini_env_files: tuple[Path, ...] = ()
     gemini_video_model_paid: str = DEFAULT_PROFILE_MODELS["paid"]
     oauth_client_redirect_uri: str = ""
+    public_bv_cache: bool = False
 
     def gemini_keys(self) -> dict[str, str]:
-        file_keys = {}
-        for path in self.gemini_env_files:
-            for name, value in load_dotenv_file(path, apply=False).items():
-                if name in PROFILE_KEYS.values() and value.strip():
-                    file_keys.setdefault(name, value.strip())
+        file_keys = project_profile_keys(self.gemini_env_files)
         return {profile: key for profile, variable in PROFILE_KEYS.items()
                 if (key := os.environ.get(variable, "").strip() or file_keys.get(variable))}
 
@@ -182,52 +228,52 @@ class Settings:
     def from_env(cls, env_files: list[Path] | None = None) -> "Settings":
         candidates = env_files if env_files is not None else [Path.cwd() / ".env"]
         for path in candidates:
-            for key, value in load_dotenv_file(path, apply=False).items():
-                if key not in PROFILE_KEYS.values():
-                    os.environ.setdefault(key, value)
+            apply_project_defaults(os.environ, load_dotenv_file(path, apply=False))
 
-        cache_raw = os.environ.get("VIDEO_MCP_CACHE_DIR", ".video_mcp_cache").strip() or ".video_mcp_cache"
-        inline_value = os.environ.get("VIDEO_MCP_INLINE_CHAR_LIMIT", "").strip()
+        return cls.from_values(os.environ, candidates)
+
+    @classmethod
+    def from_values(cls, values, candidates) -> "Settings":
+        """Resolve the same settings for an active process or a proposed installation."""
+        cache_raw = values.get("VIDEO_MCP_CACHE_DIR", ".video_mcp_cache").strip() or ".video_mcp_cache"
+        inline_value = values.get("VIDEO_MCP_INLINE_CHAR_LIMIT", "").strip()
         inline_limit = int(inline_value) if inline_value.isdecimal() else None
 
         try:
-            default_engine = normalize_default_engine(os.environ.get("VIDEO_MCP_DEFAULT_ENGINE", ""), default="auto")
+            default_engine = normalize_default_engine(values.get("VIDEO_MCP_DEFAULT_ENGINE", ""), default="auto")
         except ValueError:
             default_engine = "auto"
         try:
-            media_resolution = normalize_media_resolution(os.environ.get("VIDEO_MCP_MEDIA_RESOLUTION", ""))
+            media_resolution = normalize_media_resolution(values.get("VIDEO_MCP_MEDIA_RESOLUTION", ""))
         except ValueError:
             media_resolution = "medium"
         try:
             thinking_level = normalize_thinking_level(
-                os.environ.get("VIDEO_MCP_THINKING_LEVEL", ""), default="auto"
+                values.get("VIDEO_MCP_THINKING_LEVEL", ""), default="auto"
             )
         except ValueError:
             thinking_level = "auto"
         return cls(
-            gemini_video_model_free=os.environ.get("GEMINI_VIDEO_MODEL_FREE", "").strip()
+            gemini_video_model_free=values.get("GEMINI_VIDEO_MODEL_FREE", "").strip()
             or DEFAULT_PROFILE_MODELS["free"],
-            gemini_video_model_paid=os.environ.get("GEMINI_VIDEO_MODEL_PAID", "").strip()
+            gemini_video_model_paid=values.get("GEMINI_VIDEO_MODEL_PAID", "").strip()
             or DEFAULT_PROFILE_MODELS["paid"],
             cache_dir=Path(cache_raw).expanduser().resolve(),
             inline_char_limit=inline_limit,
-            ytdlp_cookies_from_browser=os.environ.get("YTDLP_COOKIES_FROM_BROWSER", "").strip(),
-            ffmpeg_bin=os.environ.get("FFMPEG_BIN", "ffmpeg").strip() or "ffmpeg",
-            ffprobe_bin=os.environ.get("FFPROBE_BIN", "ffprobe").strip() or "ffprobe",
-            ytdlp_bin=os.environ.get("YTDLP_BIN", "yt-dlp").strip() or "yt-dlp",
+            ytdlp_cookies_from_browser=values.get("YTDLP_COOKIES_FROM_BROWSER", "").strip(),
+            ffmpeg_bin=values.get("FFMPEG_BIN", "ffmpeg").strip() or "ffmpeg",
+            ffprobe_bin=values.get("FFPROBE_BIN", "ffprobe").strip() or "ffprobe",
+            ytdlp_bin=values.get("YTDLP_BIN", "yt-dlp").strip() or "yt-dlp",
             default_engine=default_engine,
             media_resolution=media_resolution,
             thinking_level=thinking_level,
-            allow_local_files=parse_bool_env(os.environ.get("VIDEO_MCP_ALLOW_LOCAL_FILES"), default=True),
-            allowed_media_dirs=parse_dir_list(os.environ.get("VIDEO_MCP_ALLOWED_MEDIA_DIRS", "")),
-            http_auth_token=os.environ.get("VIDEO_MCP_AUTH_TOKEN", "").strip(),
-            public_base_url=os.environ.get("VIDEO_MCP_PUBLIC_BASE_URL", "").strip().rstrip("/"),
-            oauth_passcode=(
-                os.environ.get("VIDEO_MCP_OAUTH_PASSCODE", "").strip()
-                or os.environ.get("VIDEO_MCP_OAUTH_PASSWORD", "").strip()
-            ),
-            oauth_client_id=os.environ.get("VIDEO_MCP_OAUTH_CLIENT_ID", "").strip(),
-            oauth_client_redirect_uri=os.environ.get("VIDEO_MCP_OAUTH_CLIENT_REDIRECT_URI", "").strip(),
-            oauth_client_cred=os.environ.get("VIDEO_MCP_OAUTH_CLIENT_SECRET", "").strip(),
+            allow_local_files=parse_bool_env(values.get("VIDEO_MCP_ALLOW_LOCAL_FILES"), default=True),
+            allowed_media_dirs=parse_dir_list(values.get("VIDEO_MCP_ALLOWED_MEDIA_DIRS", "")),
+            http_auth_token=values.get("VIDEO_MCP_AUTH_TOKEN", "").strip(),
+            public_base_url=values.get("VIDEO_MCP_PUBLIC_BASE_URL", "").strip().rstrip("/"),
+            oauth_passcode=values.get("VIDEO_MCP_OAUTH_PASSCODE", "").strip(),
+            oauth_client_id=values.get("VIDEO_MCP_OAUTH_CLIENT_ID", "").strip(),
+            oauth_client_redirect_uri=values.get("VIDEO_MCP_OAUTH_CLIENT_REDIRECT_URI", "").strip(),
+            oauth_client_cred=values.get("VIDEO_MCP_OAUTH_CLIENT_SECRET", "").strip(),
             gemini_env_files=tuple(path.resolve() for path in candidates),
         )

@@ -43,29 +43,28 @@ def assemble(pages):
     return result
 
 
-def report(svc, key, version, count, text):
+def report(svc, key, count, text):
     path = svc.cache.report_json_path(key)
     path.parent.mkdir(exist_ok=True)
     source = "https://media.test/video?sig=private-value"
-    raw = {"schema_version":version, "cache_key":key, "source":source, "engine_used":"gemini:offline",
+    raw = {"schema_version":4, "cache_key":key, "source":source, "engine_used":"gemini:offline",
            "metadata":{"source":source, "source_type":"url", "duration_sec":40},
            "warnings":["Bearer private-auth"], "summary":"fixture " + key,
            "segments":[{"start_sec":i,"end_sec":i+1,"visual":f"{i} {text}","dialogue":"对白"} for i in range(count)]}
     if not count:
         raw["raw_model_output"] = text
-        if version == 4:
-            raw["analysis_capture"] = {"timeline_validation":validate([],40,0,40)}
+        raw["analysis_capture"] = {"timeline_validation":validate([],40,0,40)}
     path.write_text(json.dumps(raw), encoding="utf-8")
     return path
 
 
-@pytest.mark.parametrize("version,count", [(4,32),(4,1),(4,0),(3,0),(3,32)])
-def test_t38_t39_t40_roundtrip(tmp_path, monkeypatch, version, count):
+@pytest.mark.parametrize("count", [32, 1, 0])
+def test_t38_t39_t40_roundtrip(tmp_path, monkeypatch, count):
     template, _, _ = fixture(tmp_path, None, monkeypatch)
     svc = VideoMCPService(replace(template.settings, expose_host_paths=False, inline_char_limit=1000))
-    key = "bbd2a64c96ea1dca676e" if version == 3 else "a"*20
+    key = "a"*20
     text = ('字幕🎵"\\\t\r\n' * (1 if count > 1 else 1500)) + " free-test-key 末行"
-    path = report(svc, key, version, count, text)
+    path = report(svc, key, count, text)
     saved = path.read_bytes()
     expected = VideoMCPService(replace(svc.settings,inline_char_limit=None)).read_timeline_chunk(key)
     assert "private-" not in str(expected) and "free-test-key" not in str(expected)
@@ -91,12 +90,12 @@ def test_t38_t39_t40_roundtrip(tmp_path, monkeypatch, version, count):
         assert "".join(i["text"] for i in pieces).endswith("末行")
         if not count:
             assert expected["segments"] == []
-    print("T38-40 schema",version,"chapters",count,"pages",len(pages),"safe reconstruction exact")
+    print("T38-40 chapters",count,"pages",len(pages),"safe reconstruction exact")
     cursor = pages[0]["next_cursor"]
     with pytest.raises(ValueError, match="changed"):
         svc.read_timeline_chunk(key,cursor="999."+cursor.split(".",1)[1])
     other = "b"*20
-    report(svc, other, version, count, text)
+    report(svc, other, count, text)
     for args in (dict(cache_key=other),dict(cache_key=key,start_time=0,end_time=1),
                  dict(cache_key=key,content_offset=0)):
         with pytest.raises(ValueError):
@@ -106,7 +105,7 @@ def test_t38_t39_t40_roundtrip(tmp_path, monkeypatch, version, count):
         while more := selected[-1]["next_cursor"]:
             selected.append(svc.read_timeline_chunk(key, 3, 21, cursor=more))
         assert assemble(selected) == svc._safe_view(svc.cache.read_chunk(key, 3, 21))
-    report(svc, key, version, count, text+"changed")
+    report(svc, key, count, text+"changed")
     with pytest.raises(ValueError,match="changed"):
         svc.read_timeline_chunk(key,cursor=cursor)
 
@@ -121,8 +120,8 @@ def test_t34_authenticated_http_cache_task_and_every_page(tmp_path, monkeypatch)
     monkeypatch.setattr("video_mcp.service.validate_outbound_redirects", redirect)
     key = svc.inspect_video(url)["cache_key"]
     redirect.side_effect = AssertionError("unexpected preflight")
-    old = "bbd2a64c96ea1dca676e"
-    report(svc,old,3,10,"old free-test-key")
+    other = "b"*20
+    report(svc, other, 10, "saved free-test-key")
     ticket = svc.analysis_tasks.submit("fixture",lambda: {"status":"failed","error":{
         "stage":"media_probe","message":"Bearer private-auth "+str(media),"diagnostic_id":"c"*32}},force_refresh=False)
     svc.analysis_tasks._queue.join()
@@ -153,7 +152,7 @@ def test_t34_authenticated_http_cache_task_and_every_page(tmp_path, monkeypatch)
         assert hit["cache_hit"] and hit["cache_key"] == key and "task_id" not in hit
         assert call("inspect_video",source=str(media))["error"]["error_code"] == "ACCESS_DENIED"
         assert call("get_video_analysis_progress",task_id=ticket["task_id"])["error"]["diagnostic_id"] == "c"*32
-        for selected in (old,key):
+        for selected in (other,key):
             pages = [call("read_timeline_chunk",cache_key=selected)]
             while cursor := pages[-1]["next_cursor"]:
                 pages.append(call("read_timeline_chunk",cache_key=selected,cursor=cursor))

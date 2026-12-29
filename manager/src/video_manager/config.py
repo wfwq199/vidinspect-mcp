@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
 COMPONENTS = ("mcp", "tunnel")
-TASK_NAMES = {"mcp": "VidInspect MCP Manager - MCP", "tunnel": "VidInspect MCP Manager - Cloudflare"}
+TASK_NAMES = {"mcp": "VidInspect Local - MCP", "tunnel": "VidInspect Local - Cloudflare"}
 
 
 def executable(name: str, candidates: tuple[Path, ...] = ()) -> str:
@@ -67,8 +67,8 @@ class Config:
             or parsed_url.path or parsed_url.query or parsed_url.fragment
         ):
             raise ValueError("public_base_url 须为无路径、用户名或查询参数的 HTTPS 地址。")
-        port = int(data.get("port", 8765))
-        metrics_port = int(data.get("tunnel_metrics_port", 49312))
+        port = int(data.get("port", 18765))
+        metrics_port = int(data.get("tunnel_metrics_port", 19312))
         if port == metrics_port or not all(1024 <= item <= 65535 for item in (port, metrics_port)):
             raise ValueError("MCP 与 Tunnel metrics 须使用不同的 1024–65535 端口。")
         local_port = data.get("local_http_port")
@@ -76,7 +76,7 @@ class Config:
             local_port = int(local_port)
             if not 1024 <= local_port <= 65535 or local_port in (port, metrics_port):
                 raise ValueError("本地 MCP 端口须为 1024–65535，且与 MCP 和 Tunnel metrics 端口不同。")
-        tunnel_name = str(data.get("tunnel_name", "local-video-mcp"))
+        tunnel_name = str(data.get("tunnel_name", "vidinspect-local"))
         if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}", tunnel_name):
             raise ValueError("隧道名称或 ID 格式无效。")
         tunnel_file = data.get("tunnel_config")

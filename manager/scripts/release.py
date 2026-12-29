@@ -18,7 +18,7 @@ PUBLIC_FILES = {
     "manager.py", "backend_worker.py", "manager.example.json", "start-manager.cmd",
     "README.md", "CHANGELOG.md", "SECURITY.md", "LICENSE",
 }
-LEGACY_DOCS = {"AUDIT_REPORT.md", "TEST_REPORT.md", "DEPLOYMENT_PLAN.md", "V2_2_2_TEST_REPORT.md", "V2_2_2_DIAGNOSTICS_REPORT.md", "V2_2_2_UPGRADE.md"}
+
 FILE_LIMIT = 4 * 1024 * 1024
 
 
@@ -62,7 +62,7 @@ def write_zip(path: Path, files: dict[str, bytes]) -> None:
             archive.writestr(info, data)
 
 
-def verify_zip(path: Path, checksum: str, *, rollback=False) -> dict[str, bytes]:
+def verify_zip(path: Path, checksum: str) -> dict[str, bytes]:
     if sha256(path).casefold() != checksum.casefold():
         raise ValueError("SHA256 differs from the expected checksum.")
     with zipfile.ZipFile(path) as archive:
@@ -70,9 +70,6 @@ def verify_zip(path: Path, checksum: str, *, rollback=False) -> dict[str, bytes]
         targets = set()
         entries = archive.infolist()
         for entry in entries:
-            if rollback and entry.filename in LEGACY_DOCS:
-                # Older snapshots included local notes. Leave those files outside program replacement.
-                continue
             target = entry.filename.casefold()
             if not managed_name(entry.filename) or target in targets or entry.file_size > FILE_LIMIT:
                 raise ValueError(f"Unexpected ZIP entry: {entry.filename}")
@@ -147,7 +144,7 @@ def main():
         return
     if not args.archive or not args.sha256:
         parser.error("upgrade and rollback require --archive and --sha256")
-    proposed = verify_zip(args.archive, args.sha256, rollback=args.operation == "rollback")
+    proposed = verify_zip(args.archive, args.sha256)
     changed = sorted(name for name in current.keys() | proposed.keys() if current.get(name) != proposed.get(name))
     print("\n".join(changed) or "Manager files are already identical.")
     if args.apply and changed:

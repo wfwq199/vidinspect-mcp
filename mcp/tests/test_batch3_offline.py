@@ -1,3 +1,4 @@
+from pathlib import Path
 from subprocess import CompletedProcess
 from unittest.mock import Mock
 
@@ -5,7 +6,7 @@ import pytest
 
 from test_p0_p1 import fixture
 from video_mcp.service import VideoMCPService
-from video_mcp.url_fetcher import download_video
+from conftest import fixture_download
 
 
 def test_t19_youtube_remote_and_offline(tmp_path, monkeypatch):
@@ -27,10 +28,13 @@ def test_t19_youtube_remote_and_offline(tmp_path, monkeypatch):
     print("T19 YouTube cold validations 1, replay +0, refresh/miss +2, model 1")
 
 
-def test_t19_local_copy_no_dns(tmp_path, monkeypatch):
-    path = tmp_path / "video_low.mp4"
-    path.write_bytes(b"fixture")
-    monkeypatch.setattr("socket.getaddrinfo", Mock(side_effect=AssertionError("DNS")))
-    assert download_video("https://example.test/file", tmp_path) == path
+def test_t19_local_copy_no_dns(tmp_path, monkeypatch, public_media_dns):
+    def download(args):
+        Path(args[args.index("-o") + 1]).write_bytes(b"fixture")
+        return CompletedProcess(args, 0, "", "")
+
+    path = fixture_download("https://example.test/file", tmp_path, runner=download)
+    monkeypatch.setattr("video_mcp.security._default_dns_resolver", Mock(side_effect=AssertionError("DNS")))
+    assert fixture_download("https://example.test/file", tmp_path) == path
     with pytest.raises(PermissionError):
-        download_video("http://127.0.0.1/video", tmp_path)
+        fixture_download("http://127.0.0.1/video", tmp_path)

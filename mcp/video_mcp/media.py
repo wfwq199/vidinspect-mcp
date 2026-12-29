@@ -46,6 +46,11 @@ def probe_video(
     runner: CommandRunner = default_command_runner,
 ) -> VideoMetadata:
     """Inspect local video streams via ffprobe."""
+    return probe_container(video_path, ffprobe_bin=ffprobe_bin, runner=runner)[0]
+
+
+def probe_container(video_path: Path, *, ffprobe_bin: str, runner: CommandRunner) -> tuple[VideoMetadata, dict]:
+    """Preserve format facts for delivery without changing serialized reports."""
     if not video_path.is_file():
         raise FileNotFoundError(f"Video file not found: {video_path}")
 
@@ -87,7 +92,7 @@ def probe_video(
         video_codec=str(v_stream.get("codec_name", "")),
         file_size_bytes=video_path.stat().st_size,
         platform="local",
-    )
+    ), fmt
 
 
 def compute_sample_timestamps(start_sec: float, end_sec: float, count: int) -> list[float]:

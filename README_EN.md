@@ -8,7 +8,15 @@
 
 **Extract frames without a Gemini key.** Give your assistant a video URL or local file. Ask it to pull frames by timestamp, build a timeline from subtitles and audio features or find a saved report. Enable Gemini when you want to analyze visuals, speech and music together.
 
+**Send a BV ID in Chat** (experimental). A [dedicated OAuth endpoint](docs/chat-delivery.md#english) can deliver a public Bilibili video to the current model for viewing and listening when the client provides video tools. A one-time request for local analysis or Gemini leaves subsequent defaults unchanged. Fresh installs start with delivery off.
+
+When local analysis returns `result_status=partial`, read the outline and warnings in the response. For background work, use the original `task_id`. A partial outline has no report key and uses only subtitles from this attempt. Downloaded videos without audio remain available for frame extraction. Full analysis and native delivery require an audio track or confirmed source silence. Saved windows remain readable. New work on a window requires an eligible copy of the original content. If the binding breaks, rebuild the plan with the same link and parameters to recover progress for identical content. If the video was cleaned up, the latest confirmed digest and matching analysis settings still identify the saved report. A cache hit does not check for remote changes. See [result recovery](docs/chat-delivery.md#recovery-and-revocation).
+
+Reading by key returns the saved report. Analysis by URL checks the configured access context and the locally known copy. A repaired soundtrack or a replacement video can produce a separate report. Switching or clearing the browser setting may require one fresh download. If the audio declarations conflicted, retry through the same entry point after recovery. Free and Paid both honor disabling a Profile or model before submission. Check receipts and completed windows before retrying because a request already sent may incur usage.
+
 ## Install with an AI agent
+
+If the user has chosen native viewing, follow the [dedicated setup guide](docs/chat-delivery.md#english). Set up a separate connection and OAuth for this project. Reuse them on restart. Run environment checks locally. The extra loopback listener cannot issue uploads in this configuration. See [recovery and revocation](docs/chat-delivery.md#recovery-and-revocation) for the scope of a reset. Uploads, settings and the environment tool are absent on that listener. The standard instructions below apply to existing installations.
 
 Send the repository link and “Install this for me” to an agent that can run commands on your computer, such as Codex, Claude Code or Cursor. Or copy this sentence.
 
@@ -25,8 +33,8 @@ Follow the AI setup guide at https://github.com/wfwq199/vidinspect-mcp/blob/main
 <details>
 <summary>Agent checklist (no need to copy)</summary>
 
-1. **Install or reuse.** Check for an existing installation and preserve its settings. For a fresh install, download the archive ending in `-MIT-Source.zip` and `SHA256SUMS.txt` from the [latest stable release](https://github.com/wfwq199/vidinspect-mcp/releases/latest). Verify SHA-256 before extracting into a separate directory. Do not enable Paid or expose a public service by default.
-2. **Configure locally.** Follow the [installation steps](#get-the-source-and-dependencies) for Python, FFmpeg, ffprobe and `mcp/.venv`. On Windows, check Tkinter, configure [Manager](#windows-manager) and create a desktop shortcut to `manager/start-manager.cmd`. If the client supports local MCP, back up its settings and [add vidinspect](#connect-a-local-mcp-client) using absolute paths. Keep other servers intact.
+1. **Install separately.** Verify the SHA-256 of the source bundle and extract it to a new directory. Use a fresh `mcp/.env`, Manager configuration, cache and client connection. Leave other installations, credentials, grants and reports alone. Paid starts disabled. The local ledger tracks only this instance, even when several installations share a billing project.
+2. **Configure locally.** Follow the [installation steps](#get-the-source-and-dependencies) for Python, FFmpeg, ffprobe and `mcp/.venv`. On Windows, check Tkinter, configure [Manager](#windows-manager) and create a desktop shortcut to `manager/start-manager.cmd`. If the client supports local MCP, back up its settings and [add vidinspect_local](#connect-a-local-mcp-client) using absolute paths. Keep other servers intact.
 3. **Verify frames.** Run `vidinspect-check --strict`. Use FFmpeg to create a six-second clip in a separate directory with changing visuals and a tone. Add a short phrase using local speech synthesis if available. Avoid private videos. In the client, call `check_environment`, then `zoom_in_frames` with `pad_sec=0`. Verify a grid of four frames from the first five seconds. For Manager alone, use 关键帧 (Keyframes).
 4. **If a reload is needed**, explain how to reload or restart. An SDK check can verify the server while the client remains unverified. Replace the placeholder with the actual path and give the user this sentence for a new chat:
    > I've restarted. Continue the setup at https://github.com/wfwq199/vidinspect-mcp/blob/main/README_EN.md. Run VidInspect's `check_environment`, then test `zoom_in_frames` on `<absolute path to test clip>`. Help me decide whether to add Gemini and remote access.
@@ -113,7 +121,7 @@ On Windows, use a private local NTFS cache directory. Avoid FAT32 and exFAT. If 
 
 ### Gemini web app compatibility
 
-- **Bilibili videos.** Paste the full video URL. VidInspect v1.0.1 does not accept a BV ID alone, and the Gemini web app may block a URL constructed by the assistant.
+- **Bilibili videos.** Pass the full BV ID directly to analysis, probe or frame extraction. The server expands it. Image display in the Gemini web app is a separate compatibility issue.
 - **Viewing frames.** `zoom_in_frames` returns images and timestamps by default. In our test, the server created the contact sheets, but the assistant in the Gemini web app saw only metadata such as timestamps and cache paths. The analysis report was still available. Ask the assistant to label descriptions taken from the report so you can tell which frames it inspected directly.
 
 ## Get the source and dependencies
@@ -167,12 +175,12 @@ Choose the example for your client and replace both paths with **absolute paths*
 
 **Claude Desktop / Cursor / Antigravity · JSON**
 
-Merge the `vidinspect` entry into your client's `mcpServers` object. The [Antigravity](https://antigravity.google/docs/mcp/) app, IDE and CLI use `mcp_config.json`.
+Merge the `vidinspect_local` entry into your client's `mcpServers` object. The [Antigravity](https://antigravity.google/docs/mcp/) app, IDE and CLI use `mcp_config.json`.
 
 ~~~json
 {
   "mcpServers": {
-    "vidinspect": {
+    "vidinspect_local": {
       "command": "C:/path/to/mcp/.venv/Scripts/python.exe",
       "args": ["C:/path/to/mcp/stdio_server.py"]
     }
@@ -183,7 +191,7 @@ Merge the `vidinspect` entry into your client's `mcpServers` object. The [Antigr
 **Codex · TOML**
 
 ~~~toml
-[mcp_servers.vidinspect]
+[mcp_servers.vidinspect_local]
 command = "C:/path/to/mcp/.venv/Scripts/python.exe"
 args = ["C:/path/to/mcp/stdio_server.py"]
 ~~~
@@ -233,12 +241,14 @@ Open **关键帧** (Keyframes) to extract frames locally. To generate a report, 
 Local frame extraction needs no proxy. If a video plays in your browser but the link fails in MCP, check the **machine running the server**. The video fetcher does not automatically read Windows system proxy settings.
 
 1. To use an upstream proxy, add `VIDEO_MCP_UPSTREAM_PROXY=http://127.0.0.1:7890` to `mcp/.env`. Replace the example with your HTTP or HTTPS proxy address. A SOCKS-only port will not work.
-2. Restart the MCP process or the local STDIO client. Existing process variables take precedence over the same keys in the file. Hosts matching `NO_PROXY` connect directly. Otherwise the dedicated variable takes priority over `HTTPS_PROXY` and `HTTP_PROXY`.
+2. Restart the MCP process or the local STDIO client. The entry point ignores inherited project settings. Hosts matching `NO_PROXY` connect directly. Otherwise the dedicated variable takes priority over `HTTPS_PROXY` and `HTTP_PROXY`.
 3. Local DNS must return public addresses even with a proxy. For a restricted address warning, check the video, redirect and media domains. Fake-IP can return restricted addresses such as `198.18.x.x`. Ask your network administrator to check DNS or use an authorized local file.
 
 See [proxy selection and troubleshooting](mcp/README.md#video-proxy-and-dns). Share the error code, stage and diagnostic ID only. Keep credentials, full URLs and `.env` private.
 
 ## Eight tools
+
+The table describes the original mode. The dedicated Chat endpoint exposes only analysis, probe, progress, report reading and frame extraction.
 
 | Tool | Use |
 |---|---|

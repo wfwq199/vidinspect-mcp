@@ -15,6 +15,7 @@ import hashlib
 import hmac
 import html
 import json
+import math
 import secrets
 import time
 from dataclasses import asdict, dataclass, field
@@ -23,6 +24,7 @@ from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from .cache import file_lock
+from .gemini_profiles import atomic_json
 
 ACCESS_TTL_SEC = 3600
 REFRESH_TTL_SEC = 30 * 24 * 3600
@@ -96,6 +98,10 @@ class SessionGrantRecord:
     kind: str  # "access" | "refresh"
 
 
+class OAuthStateWriteError(RuntimeError):
+    """The provider could not commit a registration or a token exchange."""
+
+
 class SingleUserOAuthProvider:
     """Persistent single-user OAuth 2.1 authorization server for self-hosted ChatGPT MCP."""
 
@@ -135,32 +141,54 @@ class SingleUserOAuthProvider:
         self._load_state()
 
     def _load_state(self) -> None:
-        if not self.state_path.is_file():
-            return
         try:
             data = json.loads(self.state_path.read_text(encoding="utf-8"))
-        except Exception:
-            return
-        now = time.time()
-        for cid, raw in data.get("clients", {}).items():
-            self._clients[cid] = OAuthClient(**raw)
-        for digest, raw in data.get("grants", {}).items():
-            rec = SessionGrantRecord(**raw)
-            if rec.expires_at > now:
-                self._grants[digest] = rec
+            if not isinstance(data["clients"], dict) or not isinstance(data["grants"], dict):
+                raise ValueError
+            clients = {}
+            for cid, raw in data["clients"].items():
+                client = OAuthClient(**raw)
+                if (not cid or client.client_id != cid or not isinstance(client.client_name, str)
+                        or not isinstance(client.redirect_uris, list) or not client.redirect_uris
+                        or not all(isinstance(u, str) and _is_valid_redirect_uri(u) for u in client.redirect_uris)
+                        or raw["auth_method"] not in {"none", "client_secret_post", "client_secret_basic"}
+                        or not isinstance(raw["cred_hash"], str)
+                        or bool(client.cred_hash) != (client.auth_method != "none")
+                        or not math.isfinite(client.created_at)):
+                    raise ValueError
+                clients[cid] = client
+            now = time.time()
+            grants = {}
+            for digest, raw in data["grants"].items():
+                rec = SessionGrantRecord(**raw)
+                if (not digest or rec.digest != digest or rec.kind not in {"access", "refresh"}
+                        or not all(isinstance(v, str) for v in (rec.client_id, rec.resource, rec.scope))
+                        or not math.isfinite(rec.expires_at)):
+                    raise ValueError
+                if rec.expires_at > now:
+                    grants[digest] = rec
+        except FileNotFoundError:
+            return  # Only a missing file is an empty first installation.
+        except OSError:
+            raise ValueError("Cannot read OAuth state. Restore access and restart without resetting it.") from None
+        except (ValueError, TypeError, KeyError, OverflowError, RecursionError):
+            raise ValueError("Invalid OAuth state. Restore a trusted matching copy and restart.") from None
+        self._clients, self._grants = clients, grants
 
-    def _save_state(self) -> None:
-        self.state_path.parent.mkdir(parents=True, exist_ok=True)
+    def _commit_state(self, clients: dict[str, OAuthClient], grants: dict[str, SessionGrantRecord]) -> None:
+        # A later registration must never publish grants from a failed exchange.
         now = time.time()
-        active_grants = {k: asdict(v) for k, v in self._grants.items() if v.expires_at > now}
+        active = {k: v for k, v in grants.items() if v.expires_at > now}
         payload = {
-            "clients": {k: asdict(v) for k, v in self._clients.items()},
-            "grants": active_grants,
+            "clients": {k: asdict(v) for k, v in clients.items()},
+            "grants": {k: asdict(v) for k, v in active.items()},
         }
-        with file_lock(self.state_path.with_suffix(".os-lock")):
-            tmp = self.state_path.with_suffix(".json.tmp")
-            tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-            tmp.replace(self.state_path)
+        try:
+            with file_lock(self.state_path.with_suffix(".os-lock")):
+                atomic_json(self.state_path, payload)
+                self._clients, self._grants = clients, active
+        except OSError:
+            raise OAuthStateWriteError("Cannot save OAuth state. Restore write access and retry.") from None
 
     def protected_resource_metadata(self) -> dict[str, Any]:
         return {
@@ -223,8 +251,7 @@ class SingleUserOAuthProvider:
             cred_hash=cred_hash,
             created_at=now,
         )
-        self._clients[client_id] = client
-        self._save_state()
+        self._commit_state({**self._clients, client_id: client}, self._grants)
 
         resp: dict[str, Any] = {
             "client_id": client_id,
@@ -419,11 +446,17 @@ class SingleUserOAuthProvider:
         if not client_cred or not hmac.compare_digest(_sha256_hex(client_cred), client.cred_hash):
             raise PermissionError("Invalid client credential.")
 
-    def _issue_grant_pair(self, *, client_id: str, scope: str, resource: str, include_refresh: bool) -> dict[str, Any]:
+    def _issue_grant_pair(
+        self, *, client_id: str, scope: str, resource: str, include_refresh: bool,
+        replace_refresh: str | None = None,
+    ) -> dict[str, Any]:
+        grants = self._grants.copy()
+        if replace_refresh is not None:
+            del grants[replace_refresh]
         now = time.time()
         access_val = f"gvm_at_{secrets.token_urlsafe(32)}"
         access_digest = _sha256_hex(access_val)
-        self._grants[access_digest] = SessionGrantRecord(
+        grants[access_digest] = SessionGrantRecord(
             digest=access_digest,
             client_id=client_id,
             scope=scope,
@@ -440,7 +473,7 @@ class SingleUserOAuthProvider:
         if include_refresh:
             refresh_val = f"gvm_rt_{secrets.token_urlsafe(36)}"
             refresh_digest = _sha256_hex(refresh_val)
-            self._grants[refresh_digest] = SessionGrantRecord(
+            grants[refresh_digest] = SessionGrantRecord(
                 digest=refresh_digest,
                 client_id=client_id,
                 scope=scope,
@@ -449,7 +482,7 @@ class SingleUserOAuthProvider:
                 kind="refresh",
             )
             result["refresh_token"] = refresh_val
-        self._save_state()
+        self._commit_state(self._clients, grants)
         return result
 
     def exchange_token(
@@ -492,12 +525,17 @@ class SingleUserOAuthProvider:
 
             scopes = set(code_rec.scope.split())
             include_refresh = "offline_access" in scopes or not scopes
-            return self._issue_grant_pair(
-                client_id=cid,
-                scope=code_rec.scope,
-                resource=expected_res,
-                include_refresh=include_refresh,
-            )
+            try:
+                return self._issue_grant_pair(
+                    client_id=cid,
+                    scope=code_rec.scope,
+                    resource=expected_res,
+                    include_refresh=include_refresh,
+                )
+            except OAuthStateWriteError:
+                # This validated code has not issued a grant. Keep its original expiry.
+                self._auth_codes[code_rec.code_hash] = code_rec
+                raise
 
         if grant_type == "refresh_token":
             raw_refresh = form.get("refresh_token", "").strip()
@@ -529,12 +567,12 @@ class SingleUserOAuthProvider:
             client = self._resolve_client(cid)
             self._authenticate_token_client(client, client_cred=client_cred)
 
-            self._grants.pop(refresh_digest, None)
             return self._issue_grant_pair(
                 client_id=cid,
                 scope=granted_scopes,
                 resource=expected_res,
                 include_refresh=True,
+                replace_refresh=refresh_digest,
             )
 
         raise ValueError(f"Unsupported grant_type: {grant_type!r}")

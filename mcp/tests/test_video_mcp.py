@@ -23,7 +23,6 @@ from textwrap import dedent
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-import setup_check
 from video_mcp.audio import analyze_wav_envelope
 from video_mcp.cache import AnalysisCache, build_cache_key, format_report_for_context, normalize_url
 from video_mcp.config import Settings, load_dotenv_file
@@ -45,7 +44,8 @@ from video_mcp.subtitles import (
     parse_bilibili_json,
     parse_srt_or_vtt,
 )
-from video_mcp.url_fetcher import detect_platform, download_video, fetch_url_metadata_and_subtitles
+from conftest import fixture_download
+from video_mcp.url_fetcher import detect_platform, fetch_url_metadata_and_subtitles
 
 
 def _make_synthetic_wav(path: Path, segment_amplitudes: list[tuple[float, float]], sample_rate: int = 8000) -> None:
@@ -245,7 +245,7 @@ class TestMediaCacheAndUrlFunnel(unittest.TestCase):
 
             def fake_runner(argv: list[str]) -> subprocess.CompletedProcess[str]:
                 if "--skip-download" in argv:
-                    (work / "subs.zh-Hans.vtt").write_text(
+                    Path(argv[argv.index("-o") + 1]).with_suffix(".zh-Hans.vtt").write_text(
                         "WEBVTT\n\n00:00:01.000 --> 00:00:04.000\n第一句字幕\n",
                         encoding="utf-8",
                     )
@@ -260,7 +260,7 @@ class TestMediaCacheAndUrlFunnel(unittest.TestCase):
             self.assertEqual(len(res.subtitle_cues), 1)
 
             with self.assertRaises(RuntimeError) as ctx:
-                download_video(
+                fixture_download(
                     "https://www.bilibili.com/video/BV1xx411c7mD", work, runner=fake_runner
                 )
             self.assertIn("403", str(ctx.exception))
@@ -514,18 +514,6 @@ class TestDualEngineServiceAndMCPProtocol(unittest.TestCase):
                         self.assertEqual(error.structured_content["error_code"], "SEGMENT_INDEX_INVALID")
 
             asyncio.run(asyncio.wait_for(exchange(), timeout=20))
-
-    def test_setup_check_cli_json(self) -> None:
-        buf = io.StringIO()
-        import contextlib
-
-        with contextlib.redirect_stdout(buf):
-            code = setup_check.main(["--json"])
-        self.assertEqual(code, 0)
-        parsed = json.loads(buf.getvalue())
-        self.assertIn("dependencies", parsed)
-        self.assertIn("engines_ready", parsed)
-        self.assertIn("mcp_sdk_mode", parsed)
 
 
 class TestMCPSDKCompatibility(unittest.TestCase):
@@ -857,6 +845,8 @@ class TestSecuritySandboxingAndPackaging(unittest.TestCase):
             rc = check_cli.main(["--json"])
         self.assertEqual(rc, 0)
         parsed = json.loads(buf.getvalue())
+        self.assertIn("dependencies", parsed)
+        self.assertIn("engines_ready", parsed)
         self.assertIn("mcp_sdk_mode", parsed)
 
 
@@ -2094,7 +2084,7 @@ class TestAuditHardeningRegressions(unittest.TestCase):
         from video_mcp import url_fetcher as uf_mod
         from video_mcp.http_app import VideoHttpASGIApp
         from video_mcp.security import OutboundSSRFProxy, redact_host_paths, validate_outbound_redirects
-        from video_mcp.url_fetcher import download_video, fetch_url_metadata_and_subtitles
+        from video_mcp.url_fetcher import fetch_url_metadata_and_subtitles
 
         def _af_inet_available() -> bool:
             try:
@@ -2135,7 +2125,7 @@ class TestAuditHardeningRegressions(unittest.TestCase):
                 fetch_url_metadata_and_subtitles(
                     "https://example.com/public.mp4", work, runner=capturing_runner
                 )
-                download_video(
+                fixture_download(
                     "https://example.com/public.mp4", work, runner=capturing_runner
                 )
             else:
@@ -2143,7 +2133,7 @@ class TestAuditHardeningRegressions(unittest.TestCase):
                     fetch_url_metadata_and_subtitles(
                         "https://example.com/public.mp4", work, runner=capturing_runner
                     )
-                    download_video(
+                    fixture_download(
                         "https://example.com/public.mp4", work, runner=capturing_runner
                     )
 

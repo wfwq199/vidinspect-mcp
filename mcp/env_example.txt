@@ -15,6 +15,12 @@ GEMINI_VIDEO_MODEL_PAID=gemini-4-hydrogen
 # and explicitly ask for engine='gemini' when you want full audio/BGM analysis.
 VIDEO_MCP_DEFAULT_ENGINE=auto
 
+# Per HTTP entry point, independent of the report engine. Fresh installations default to off.
+# explicit requires engine=chatgpt. default delivers eligible public BV videos to the current model.
+# Only enable on a dedicated, Host-checked, OAuth-only loopback listener with an explicit HTTPS origin.
+# See docs/chat-delivery.md before enabling. A holder can download the whole file for 300 seconds.
+VIDEO_MCP_CHATGPT_DELIVERY=off
+
 # Default Gemini media resolution. Choose low, medium or high.
 VIDEO_MCP_MEDIA_RESOLUTION=medium
 VIDEO_MCP_THINKING_LEVEL=auto

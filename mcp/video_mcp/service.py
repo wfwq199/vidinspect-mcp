@@ -12,8 +12,8 @@ from time import monotonic
 from pathlib import Path
 from typing import Any, Callable
 
-from . import __version__
-from .adaptive import Segment, analyze_adaptively, segment_plan, segmentation_media, zoom_sample_timestamps
+from . import __version__, media as media_tools
+from .adaptive import Segment, analyze_adaptively, segment_plan, zoom_sample_timestamps
 from .adaptive import empty_response_error, usable_report
 from .analysis_tasks import AnalysisTasks
 from .analysis_preferences import resolve_analysis, runtime_preferences, update_preferences
@@ -64,7 +64,11 @@ from .timeline import row_in_window, uncovered_ranges
 from .tool_diagnostics import (
     OperationInProgress, WindowPlanError, ZoomCountError, identify_analysis, stage, tool_error, traced,
 )
-from .url_fetcher import completed_media, download_video, fetch_url_metadata_and_subtitles, shared_media_dir
+from .url_fetcher import (
+    MediaQualificationError, analysis_video, bound_video, fetch_url_metadata_and_subtitles,
+    media_target, observe_source_audio, download_video, detect_platform,
+)
+from .native_delivery import event
 
 NATIVE_TIMESTAMP_WARNING = (
     "Model timestamps may drift in native video analysis. For precise localization, use fixed segmentation "
@@ -126,6 +130,9 @@ class VideoMCPService:
         if is_upload_ref(source):
             uploaded_path = self.uploads.resolve_upload_source(source)
             return "upload", uploaded_path, str(uploaded_path)
+        if check_redirects and is_url(source):
+            with stage("redirect_validation"):
+                return "url", None, validate_outbound_redirects(source.strip())
         kind, local_path = validate_source_access(
             source,
             allow_local_files=self.settings.allow_local_files,
@@ -133,13 +140,15 @@ class VideoMCPService:
             resolve_url_dns=not (offline or check_redirects),
         )
         if kind == "url":
-            clean_url = source.strip()
-            if check_redirects:
-                with stage("redirect_validation"):
-                    clean_url = validate_outbound_redirects(clean_url)
-            return "url", None, clean_url
+            return "url", None, source.strip()
         assert local_path is not None
         return "local", local_path, str(local_path)
+
+    def _resolve_media(self, url, target, *, use_cached, frames_only=False):
+        if (use_cached or target.public) and target.cached_path(frames_only=frames_only):
+            return url, target
+        _, _, resolved = self._validate_source(url, check_redirects=True)
+        return resolved, target if resolved == url else media_target(self.settings, resolved)
 
     def _source_identity(self, source, kind, local, normalized):
         digest = self.uploads.confirmed_sha256(source, local) if kind == "upload" else ""
@@ -158,9 +167,9 @@ class VideoMCPService:
             return "none"
         return compute_file_sha256(sidecars[0])[:16]
 
-    def _safe_view(self, payload):
+    def _safe_view(self, payload, *, for_task=False):
         """Return a presentation copy. Never edit report evidence or numeric receipt fields."""
-        remote = not self.settings.expose_host_paths
+        remote = for_task or not self.settings.expose_host_paths
         if remote:
             secrets = (self.settings.http_auth_token, self.settings.oauth_passcode, self.settings.oauth_client_cred,
                        *self.settings.gemini_keys().values())
@@ -197,6 +206,32 @@ class VideoMCPService:
 
         return safe(payload)
 
+    def _partial_result(self, report, analysis):
+        # This outline is the result itself. There is no saved report to page through.
+        meta = report.metadata
+        title = meta.title if meta.title and not is_url(meta.title) else "Video"
+        lines = [f"## Partial outline — {redact_host_paths(title)}", report.music_overview]
+        if meta.duration_sec:
+            lines.append(f"Duration: {meta.duration_sec:g}s")
+        if report.clip_window:
+            lines.append(f"Window: {report.clip_window}")
+        limit = min(4096, self.settings.inline_char_limit or 4096)
+        size = sum(len(line) + 1 for line in lines)
+        for segment in report.segments:
+            if size >= limit:
+                break
+            line = f"{segment.time_range} {segment.dialogue}"
+            lines.append(line)
+            size += len(line) + 1
+        result = self._safe_view({
+            "result_status": "partial", "cache_hit": False, "engine_used": report.engine_used,
+            "warnings": report.warnings, "audio_analysis": report.analysis_capture["audio_analysis"],
+            "markdown": "\n".join(lines), "effective_analysis": analysis,
+        }, for_task=True)
+        result["markdown"] = result["markdown"][:limit]
+        result["warnings"] = [w[:384] for w in result["warnings"][-5:]]
+        return result
+
     def _render(self, report):
         if not self.settings.expose_host_paths:
             report = replace(report, warnings=[redact_host_paths(w) for w in report.warnings],
@@ -205,7 +240,7 @@ class VideoMCPService:
                                          inline_char_limit=self.settings.inline_char_limit,
                                          expose_host_paths=self.settings.expose_host_paths)
 
-    def check_environment(self) -> dict[str, Any]:
+    def check_environment(self, *, portal_available: bool = True) -> dict[str, Any]:
         registry = self.gemini_admin()
         report = collect_environment_report(configured_profiles=registry.credentials)
         report["server_version"] = __version__
@@ -231,7 +266,7 @@ class VideoMCPService:
             dep["name"] == "google.genai" and dep["available"] for dep in report["dependencies"]
         )
 
-        settings_url = f"{self.settings.public_base_url}/settings" if self.settings.public_base_url else ""
+        settings_url = f"{self.settings.public_base_url}/settings" if portal_available and self.settings.public_base_url else ""
         report["routing"] = {
             "default_engine": prefs["default_engine"],
             "effective_default_engine": effective_engine,
@@ -265,9 +300,9 @@ class VideoMCPService:
             "http_auth_configured": bool(self.settings.http_auth_token),
             "oauth_configured": bool(self.settings.oauth_passcode),
             "public_base_url": self.settings.public_base_url,
-            "upload_portal_enabled": True,
-            "upload_single_use": True,
-            "upload_requires_passcode": bool(self.settings.oauth_passcode),
+            "upload_portal_enabled": portal_available,
+            "upload_single_use": portal_available,
+            "upload_requires_passcode": portal_available and bool(self.settings.oauth_passcode),
         }
         return report
 
@@ -292,6 +327,7 @@ class VideoMCPService:
             else:
                 metadata = fetch_url_metadata_and_subtitles(
                     resolved, None, ytdlp_bin=self.settings.ytdlp_bin,
+                    private=self.settings.public_bv_cache,
                     cookies_from_browser=self.settings.ytdlp_cookies_from_browser, runner=self.runner,
                 ).metadata
                 if metadata.audio_codec:
@@ -300,6 +336,8 @@ class VideoMCPService:
             raise
         except (OSError, ValueError, RuntimeError):
             metadata = None
+        if kind == "url" and metadata is not None:
+            observe_source_audio(self.settings, resolved, metadata)
         fields = ("duration_sec", "fps", "width", "height", "video_codec", "audio_codec", "file_size_bytes")
         result = {name: getattr(metadata, name, None) or "unknown" for name in fields}
         result.update(source_type=kind, has_audio=audio,
@@ -347,6 +385,8 @@ class VideoMCPService:
         thinking_level: str | None = None,
         staged_segments: bool = False,
         _snapshot=None,
+        _parsed=None,
+        remote_only=False,
         analysis_key: str | None = None,
         segment_index: int | None = None,
         paid_authorized: bool = False,
@@ -369,7 +409,7 @@ class VideoMCPService:
         }
         if analysis_key is not None or segment_index is not None:
             return self._prepare_window(analysis_key, segment_index, source, submitted, force_refresh,
-                                        paid_authorized, model_override_authorized)
+                                        paid_authorized, model_override_authorized, remote_only)
         if api_profile == "paid" and paid_authorized is not True:
             raise PaidAuthorizationRequired("Paid analysis requires explicit user authorization.")
         if source is None:
@@ -388,6 +428,8 @@ class VideoMCPService:
         chosen, route_warnings = choose_engine(
             effective_engine, self.settings, gemini_configured=configured,
         )
+        if remote_only:
+            event("report_request", tool="inspect_video", engine=chosen)
         if chosen == "gemini":
             submitted.pop("detail", None)
         requested = {name: value for name, value in submitted.items()
@@ -417,11 +459,11 @@ class VideoMCPService:
                     adaptive and staged_segments)
         return identity, partial(
             self._inspect_source, source, submitted, requested, analysis, profiles, chosen, route_warnings, focus,
-            start_sec, end_sec, staged_segments, force_refresh, paid_authorized,
+            start_sec, end_sec, staged_segments, force_refresh, paid_authorized, _parsed,
         )
 
     def _inspect_source(self, source, submitted, requested, analysis, profiles, chosen, route_warnings, focus,
-                        start_sec, end_sec, staged_segments, force_refresh, paid_authorized, *, cache_only=False):
+                        start_sec, end_sec, staged_segments, force_refresh, paid_authorized, parsed, *, cache_only=False):
         if cache_only and analysis["adaptive_sampling"] and staged_segments:
             return None
         began = monotonic()
@@ -453,26 +495,38 @@ class VideoMCPService:
             api_profile=analysis["api_profile"] or "",
             segment_duration_sec=analysis["segment_duration_sec"] if adaptive else None,
         )
-        direct = None
+        # Only selection is frozen. A queued job may start under a different policy.
+        if chosen == "gemini":
+            with stage("model_selection"):
+                profiles.current_policy(analysis["api_profile"], active_model)
+        direct = target = None
         if source_kind == "url":
+            target = media_target(self.settings, normalized_source, parsed)
+            cache_inputs["session_id"] = target.scope
             if not force_refresh and not (adaptive and staged_segments):
                 with stage("cache_lookup"):
-                    direct = self.cache.load(build_cache_key(**cache_inputs))
+                    direct = self._current_report(cache_inputs, target)
             if cache_only and direct is None:
                 return None
-            if direct is None and not (adaptive and completed_media(shared_media_dir(self.settings.cache_dir, normalized_source))):
-                _, _, normalized_source = self._validate_source(source, check_redirects=True)
-                cache_inputs["source"] = normalized_source
+            if direct is None:
+                original = normalized_source
+                normalized_source, target = self._resolve_media(original, target, use_cached=adaptive)
+                cache_inputs.update(source=normalized_source, session_id=target.scope)
+                if normalized_source != original and not (force_refresh or adaptive and staged_segments):
+                    direct = self._current_report(cache_inputs, target)
         with stage("cache_identity"):
             cache_inputs["subtitle_hash"] = self._compute_sidecar_subtitle_hash(source_kind, resolved_local)
             identity = self._source_identity(source, source_kind, resolved_local, normalized_source)
             metadata = None
             binding = {}
             if adaptive and staged_segments and source_kind == "url":
-                local, metadata = segmentation_media(self.gemini_engine, normalized_source)
-                binding = {"media_stamp": media_stamp(local), "content_identity": media_identity(str(local))}
+                video = download_video(self.settings, normalized_source, target, self.runner, purpose="analysis")
+                metadata = video.metadata
+                binding = {"media_stamp": video.stamp, "content_identity": video.identity, "media_scope": target.scope}
+                if video.path.parent != target.directory:
+                    binding["media_store"] = video.path.parent.name
                 # Use v4's session dimension for the actual copy behind the URL.
-                cache_inputs["session_id"] = binding["content_identity"]
+                cache_inputs["session_id"] = target.scope + video.identity
             cache_key = build_cache_key(**cache_inputs, confirmed_identity=identity)
 
         if adaptive and staged_segments:
@@ -487,11 +541,11 @@ class VideoMCPService:
             cache_key, source, source_kind, resolved_local, normalized_source,
             cache_inputs, requested, analysis, profiles, route_warnings,
             start_sec, end_sec, began, force_refresh=force_refresh, paid_authorized=paid_authorized, direct=direct, cache_only=cache_only,
-            local_identity=identity,
+            local_identity=identity, target=target,
         )
 
     def _prepare_window(self, analysis_key, index, source, requested, force_refresh,
-                        paid_authorized, model_override_authorized):
+                        paid_authorized, model_override_authorized, remote_only):
         if type(index) is not int or index < 1:
             raise WindowPlanError("SEGMENT_INDEX_INVALID", "segment_index must be an integer starting at 1.")
         if requested.get("adaptive_sampling") is False or requested.get("engine") == "local":
@@ -504,8 +558,12 @@ class VideoMCPService:
             raise WindowPlanError("PLAN_NOT_FOUND", "No fixed-segmentation plan exists for this key.") from None
         if plan is None:
             raise WindowPlanError("PLAN_NOT_FOUND", "No fixed-segmentation plan exists for this key.")
+        if remote_only and not is_url(plan["source"]):
+            raise WindowPlanError("PLAN_PARAMETER_MISMATCH", "This endpoint accepts only URL plans.")
         if index > len(plan["windows"]):
             raise WindowPlanError("SEGMENT_INDEX_INVALID", "segment_index is outside the saved plan.")
+        if remote_only:
+            event("report_request", tool="inspect_video", engine="gemini")
         before = plan["requested_analysis"]
         analysis = plan["effective_analysis"]
         if analysis["api_profile"] == "paid" and plan.get("paid_authorized") is not True:
@@ -524,13 +582,16 @@ class VideoMCPService:
             raise WindowPlanError("PLAN_PARAMETER_MISMATCH", "A supplied parameter differs from the saved plan. Submit just analysis_key and segment_index.")
 
         return (analysis_key, index), partial(
-            self._inspect_window, analysis_key, index, plan, cache_inputs, self.gemini_admin(), force_refresh,
+            self._inspect_window, analysis_key, index, plan, cache_inputs, force_refresh,
             source if source is not None else plan["source"],
         )
 
-    def _inspect_window(self, analysis_key, index, plan, cache_inputs, profiles, force_refresh, source, *, cache_only=False):
+    def _inspect_window(self, analysis_key, index, plan, cache_inputs, force_refresh, source, *, cache_only=False):
         began = monotonic()
-        # Only the pinned local copy can supply a fixed window.
+        # Only URL plans have a pinned copy. Checking a local file or upload may require a full read.
+        window_key = self._window_key(analysis_key, index)
+        if cache_only and (not is_url(source) or not self.cache.report_json_path(window_key).is_file()):
+            return None
         location = cache_inputs["source"] if is_url(source) else source
         source_kind, resolved_local, normalized_source = self._validate_source(location, offline=True)
         with stage("cache_identity"):
@@ -549,10 +610,12 @@ class VideoMCPService:
             with operation_lock(self.cache.entry_dir(analysis_key)):
                 self._rebind_plan(analysis_key, plan, source, cache_inputs)
         analysis = plan["effective_analysis"]
+        profiles = self.gemini_admin()
+        self._require_profile(profiles, analysis)
         context = {"analysis_key": analysis_key, "segment_index": index}
         start_sec, end_sec = plan["windows"][index - 1]
         return self._execute_analysis(
-            self._window_key(analysis_key, index), source, source_kind, resolved_local, normalized_source,
+            window_key, source, source_kind, resolved_local, normalized_source,
             cache_inputs, plan["requested_analysis"], analysis, profiles, [], start_sec, end_sec, began,
             force_refresh=force_refresh, paid_authorized=plan.get("paid_authorized", False),
             selected_window=Segment(start_sec, end_sec, analysis["video_fps"]), segment_context=context,
@@ -560,11 +623,44 @@ class VideoMCPService:
             local_identity=identity,
         )
 
+    @staticmethod
+    def _revision_key(inputs, identity):
+        return build_cache_key(**dict(inputs, session_id="report:" + inputs["session_id"] + identity))
+
+    def _current_report(self, inputs, target):
+        """A URL locates a report, not necessarily the copy currently selected."""
+        key = build_cache_key(**inputs)
+        report = self.cache.load(key)
+        if (inputs["engine"] == "gemini" and not inputs["segment_duration_sec"]
+                and detect_platform(inputs["source"]) == "youtube"):
+            return report  # Submitted by URL, with no downloaded media.
+        identity, complete = target.report_binding() if target.directory.is_dir() else ("", False)
+        if identity is None:
+            return None
+        if identity and (not report or report.analysis_capture.get("url_binding") != identity):
+            # The first report can be gone while the matching revision remains.
+            report = self.cache.load(self._revision_key(inputs, identity))
+        if not report or report.analysis_capture.get("url_binding") != identity:
+            return None
+        if not identity or complete or report.analysis_capture.get("audio_analysis") == "not_analyzed":
+            return report
+        return None
+
+    def _report_for_copy(self, key, inputs, identity):
+        """Under the URL key lock, preserve earlier content even on an explicit refresh."""
+        prior = self.cache.load(key)
+        if prior and prior.analysis_capture.get("url_binding") == identity:
+            return key, prior
+        revision = self._revision_key(inputs, identity)
+        saved = self.cache.load(revision)
+        # Removing the first report must not orphan another revision.
+        return (revision, saved) if prior or saved else (key, None)
+
     def _execute_analysis(
         self, cache_key, source, source_kind, resolved_local, normalized_source,
         cache_inputs, requested, analysis, profiles, route_warnings,
         start_sec, end_sec, began, *, paid_authorized, force_refresh=False, selected_window=None, segment_context=None,
-        bound_media=None, source_stamp=None, direct=None, cache_only=False, local_identity=None,
+        bound_media=None, source_stamp=None, direct=None, cache_only=False, local_identity=None, target=None,
     ):
         chosen = cache_inputs["engine"]
         resolved_res = analysis["media_resolution"]
@@ -576,15 +672,25 @@ class VideoMCPService:
         segment_context = segment_context or {}
         identify_analysis(cache_key)
         prefs = profiles.preferences
-        if chosen == "gemini":
-            # Analysis defaults are frozen. Authorization and Paid budget must remain live.
-            policy = self.gemini_admin() if analysis["api_profile"] == "paid" else profiles
-            profile = self._require_profile(policy, analysis, planned=selected_window is not None)
+        video = prepared = None
         with operation_lock(self.cache.entry_dir(cache_key)):
+            cached = None
+            if target and chosen == "gemini" and direct is None and not cache_only:
+                if adaptive:
+                    video = download_video(self.settings, normalized_source, target, self.runner, purpose="analysis")
+                elif detect_platform(normalized_source) != "youtube":
+                    prepared = self.gemini_engine.prepare_url(normalized_source, target)
+                    video = prepared[0]
+                if video:
+                    cache_key, cached = self._report_for_copy(cache_key, cache_inputs, video.identity)
+                    identify_analysis(cache_key)
             if not force_refresh:
                 with stage("cache_lookup"):
-                    cached = direct or self.cache.load(cache_key)
+                    if not video:
+                        cached = direct or (self.cache.load(cache_key) if not target else None)
                 if cached is not None:
+                    if cached.cache_key != cache_key:
+                        identify_analysis(cached.cache_key)
                     if source_kind == "upload":
                         cached.source = source.strip()
                         cached.metadata.source = source.strip()
@@ -603,27 +709,29 @@ class VideoMCPService:
             work_dir = self.cache.entry_dir(cache_key) / "work"
             receipts: list[dict] = []
             if chosen == "gemini":
+                usage = Usage(profiles.root, paid_authorized=paid_authorized,
+                              current_policy=profiles.current_policy, private=self.settings.public_bv_cache)
+                usage.media = video
                 arguments = dict(cache_key=cache_key, media_resolution=resolved_res,
                                  thinking_level=active_thinking, model=active_model,
-                                 profile=profile, profile_policy=profiles.policy,
-                                 usage=Usage(profiles.root, paid_authorized=paid_authorized,
-                                             current_profiles=self.gemini_admin))
+                                 profile=profiles.credentials[analysis["api_profile"]], profile_policy=profiles.policy,
+                                 usage=usage)
                 if adaptive:
                     try:
-                        media = normalized_source
                         if bound_media:
-                            local = completed_media(shared_media_dir(self.settings.cache_dir, normalized_source))
-                            if not local:
+                            video = bound_video(self.settings, normalized_source, bound_media)
+                            if video is None:
                                 raise WindowPlanError("PLAN_PARAMETER_MISMATCH", "Bound media missing or changed. Prepare a new plan.",
                                                       **segment_context)
-                            source_stamp = media_stamp(local)
-                            if not source_stamp or source_stamp != bound_media["media_stamp"]:
-                                if media_identity(str(local)) != bound_media["content_identity"]:
-                                    raise WindowPlanError("PLAN_PARAMETER_MISMATCH", "Downloaded media changed. Prepare a new plan.",
-                                                          **segment_context)
-                            media = str(local)
+                            usage.media = video
+                        if video:
+                            media = video.path, video.metadata
+                        else:
+                            media = resolved_local, media_tools.probe_video(
+                                resolved_local, ffprobe_bin=self.settings.ffprobe_bin, runner=self.runner)
                         report = analyze_adaptively(
-                            self.gemini_engine, media, work_dir, analysis=analysis, focus=effective_focus,
+                            self.gemini_engine, normalized_source, work_dir, media=media,
+                            analysis=analysis, focus=effective_focus,
                             start_sec=start_sec, end_sec=end_sec, request_receipts=receipts,
                             selected_window=selected_window, source_stamp=source_stamp, **arguments,
                         )
@@ -638,12 +746,12 @@ class VideoMCPService:
                                 "error": failure, **self._usage_fields(receipts)}
                 else:
                     report = self.gemini_engine.analyze(
-                        normalized_source, work_dir=work_dir, focus=effective_focus, video_fps=fps,
+                        normalized_source, work_dir=work_dir, focus=effective_focus, video_fps=fps, prepared=prepared,
                         start_sec=start_sec, end_sec=end_sec, request_receipts=receipts, **arguments,
                     )
             else:
                 report = self.local_engine.analyze(
-                    normalized_source,
+                    normalized_source, target=target,
                     cache_key=cache_key,
                     work_dir=work_dir,
                     detail=analysis["detail"],
@@ -653,6 +761,11 @@ class VideoMCPService:
                     end_sec=end_sec,
                 )
 
+            if target and chosen == "gemini":
+                report.analysis_capture["url_binding"] = video.identity if video else ""
+            elif target and not report.analysis_capture.get("partial"):
+                cache_key, _ = self._report_for_copy(cache_key, cache_inputs, report.analysis_capture["url_binding"])
+                report.cache_key = cache_key
             if chosen == "gemini" and not adaptive:
                 report.warnings.append(NATIVE_TIMESTAMP_WARNING)
                 check = report.analysis_capture["timeline_validation"]
@@ -692,6 +805,9 @@ class VideoMCPService:
             if route_warnings:
                 report.warnings = route_warnings + report.warnings
 
+            if report.analysis_capture.get("partial"):
+                # An interrupted download must not hide a later retry or overwrite a good report.
+                return self._partial_result(report, analysis)
             with stage("report_save"):
                 self.cache.save(report)
                 if selected_window is not None:
@@ -723,6 +839,8 @@ class VideoMCPService:
         except FileNotFoundError:
             return None
         if isinstance(saved, dict) and saved.get("schema_version") == CACHE_SCHEMA_VERSION:
+            if "content_identity" in saved and not isinstance(saved.get("media_scope"), str):
+                return None
             return saved
         return None
 
@@ -739,16 +857,40 @@ class VideoMCPService:
             if plan is None:
                 analysis = snapshot["effective_analysis"]
                 if metadata is None:
-                    _, metadata = segmentation_media(self.gemini_engine, source)
+                    metadata = media_tools.probe_video(Path(source), ffprobe_bin=self.settings.ffprobe_bin, runner=self.runner)
                 with stage("segment_plan"):
                     windows = segment_plan(metadata.duration_sec, start, end, analysis["segment_duration_sec"],
                                            analysis["video_fps"])
                     plan = {**snapshot, "schema_version": CACHE_SCHEMA_VERSION,
                             "windows": [[window.start, window.end] for window in windows]}
                     atomic_json(self.cache.entry_dir(analysis_key) / "segment-plan.json", plan)
-            elif plan["source"] != snapshot["source"] and not is_url(source) and not is_upload_ref(snapshot["source"]):
+            elif is_url(source):
+                self._recover_binding(analysis_key, source, plan, snapshot)
+            elif plan["source"] != snapshot["source"] and not is_upload_ref(snapshot["source"]):
                 self._rebind_plan(analysis_key, plan, snapshot["source"], snapshot["cache_inputs"])
         return {**self.get_video_analysis_progress(analysis_key), "effective_analysis": plan["effective_analysis"]}
+
+    def _recover_binding(self, key, url, plan, snapshot):
+        """Under the plan lock, recover only identical content selected by this new request."""
+        if (plan["media_identity"] != snapshot["media_identity"]
+                or plan["content_identity"] != snapshot["content_identity"]
+                or plan["media_scope"] != snapshot["media_scope"]):
+            raise WindowPlanError("PLAN_PARAMETER_MISMATCH", "The saved plan refers to different media.")
+        if plan.get("media_store") == snapshot.get("media_store"):
+            if plan["media_stamp"] == snapshot["media_stamp"]:
+                return
+        else:
+            try:
+                if bound_video(self.settings, url, plan) is not None:
+                    return  # An existing, eligible binding takes precedence.
+            except MediaQualificationError:
+                pass  # This request has qualified the identical bytes at a different location.
+        plan["media_stamp"] = snapshot["media_stamp"]
+        if "media_store" in snapshot:
+            plan["media_store"] = snapshot["media_store"]
+        else:
+            plan.pop("media_store", None)
+        atomic_json(self.cache.entry_dir(key) / "segment-plan.json", plan)
 
     @traced
     def get_video_analysis_progress(self, analysis_key: str) -> dict[str, Any]:
@@ -810,14 +952,10 @@ class VideoMCPService:
         }
 
     @stage("model_selection")
-    def _require_profile(self, profiles, analysis, *, planned=False):
-        profile = profiles.select(analysis["api_profile"])
-        if profile is None:
-            if planned:
-                raise WindowPlanError("PROFILE_POLICY_DENIED", "The saved Profile is unavailable under the current Manager policy.")
-            raise ProfileError("The requested API Profile is unavailable under the Manager policy.")
+    def _require_profile(self, profiles, analysis):
+        if profiles.select(analysis["api_profile"]) is None:
+            raise WindowPlanError("PROFILE_POLICY_DENIED", "The saved Profile is unavailable under the current Manager policy.")
         profiles.require_enabled_model(analysis["gemini_video_model"])
-        return profile
 
     @stage("model_selection")
     def _select_gemini(self, profiles, prefs, requested, api_profile):
@@ -844,6 +982,7 @@ class VideoMCPService:
         capture = report.analysis_capture
         receipts = [] if cache_hit else capture.get("requests", [])
         return self._safe_view({
+            **({"audio_analysis": capture["audio_analysis"]} if "audio_analysis" in capture else {}),
             **payload, "cache_hit": cache_hit, "result_status": "saved", "global_analysis_defaults": prefs,
             "requested_analysis": requested, "effective_analysis": analysis,
             **({"timeline_validation": capture["timeline_validation"]} if "timeline_validation" in capture else {}),
@@ -869,7 +1008,7 @@ class VideoMCPService:
         if (start_time is None) != (end_time is None):
             raise ValueError("Supply both timestamps, or omit both to read the full report in order.")
         if cursor is not None and content_offset is not None:
-            raise ValueError('Use cursor or legacy content_offset, never both.')
+            raise ValueError('Use cursor or content_offset, never both.')
         if content_offset is not None and (type(content_offset) is not int or content_offset < 0):
             raise ValueError("content_offset must be a non-negative integer.")
         start_sec = parse_timestamp(start_time) if start_time is not None else None
@@ -902,6 +1041,7 @@ class VideoMCPService:
         resolution: str = "default",
         pad_sec: float = 2.0,
         image_format: str = "jpeg",
+        _parsed=None,
     ) -> dict[str, Any]:
         """Extract content-aware frames or a contact sheet within the padded time window."""
         with stage("input_validation"):
@@ -928,17 +1068,11 @@ class VideoMCPService:
         )
         if image_format not in {"jpeg", "png"}:
             raise ValueError("image_format must be jpeg or png.")
+        meta = None
         if source_kind == "url":
-            if not completed_media(shared_media_dir(self.settings.cache_dir, normalized_source)):
-                with stage("redirect_validation"):
-                    normalized_source = validate_outbound_redirects(normalized_source)
-            local_video = download_video(
-                normalized_source,
-                shared_media_dir(self.settings.cache_dir, normalized_source),
-                ytdlp_bin=self.settings.ytdlp_bin,
-                cookies_from_browser=self.settings.ytdlp_cookies_from_browser,
-                runner=self.runner,
-            )
+            target = media_target(self.settings, normalized_source, _parsed)
+            normalized_source, target = self._resolve_media(normalized_source, target, use_cached=True, frames_only=True)
+            local_video, meta = analysis_video(self.settings, normalized_source, self.runner, target, frames_only=True)
         else:
             assert resolved_local is not None
             local_video = resolved_local
@@ -947,7 +1081,7 @@ class VideoMCPService:
         eff_end = req_end + pad
         probed_duration = 0.0
         try:
-            meta = probe_video(local_video, ffprobe_bin=self.settings.ffprobe_bin, runner=self.runner)
+            meta = meta or probe_video(local_video, ffprobe_bin=self.settings.ffprobe_bin, runner=self.runner)
             probed_duration = max(0.0, float(meta.duration_sec))
         except Exception:
             probed_duration = 0.0
@@ -967,7 +1101,7 @@ class VideoMCPService:
 
         cache_key = build_cache_key(
             normalized_source,
-            engine="zoom",
+            engine="zoom", session_id=target.scope if source_kind == "url" else "",
             detail=f"{eff_start}-{eff_end}-{sample_end}-{count}:{as_grid}:{image_format}",
             media_resolution=resolved_res,
         )

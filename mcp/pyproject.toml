@@ -35,6 +35,8 @@ Issues = "https://github.com/wfwq199/vidinspect-mcp/issues"
 dev = [
     "pytest>=8.0.0",
     "httpx>=0.27.0",
+    "httpx2>=2",
+    "cryptography>=43",
 ]
 
 [project.scripts]

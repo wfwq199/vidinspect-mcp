@@ -64,14 +64,23 @@ class PreferencesError(ProfileError, ValueError):
     """The invalid value may contain credentials. Report only its location and type."""
 
 
-def read_preferences_file(path):
+def read_policy_file(path):
     field = "JSON"
     try:
         raw = json.loads(path.read_text(encoding="utf-8-sig"))
         if not isinstance(raw, dict):
             raise TypeError
         field = "gemini_profiles"
-        policy = normalize_policy(raw.get(field, {}))
+        return raw, normalize_policy(raw.get(field, {}))
+    except FileNotFoundError:
+        return {}, normalize_policy({})
+    except (OSError, ValueError, TypeError, AttributeError, OverflowError) as exc:
+        raise PreferencesError(f"Cannot verify {path} [{field}] ({type(exc).__name__}).") from None
+
+
+def read_preferences_file(path):
+    raw, policy = read_policy_file(path)
+    try:
         for field in PREFERENCE_FIELDS:
             if field == "gemini_profiles" or field not in raw:
                 continue
@@ -90,14 +99,9 @@ def read_preferences_file(path):
                     if key not in values:
                         continue
                     field = f"profile_analysis.{name}.{key}"
-                    if values[key] in (None, "") or (key == "gemini_video_model" and values[key] in ("auto","default")):
-                        del values[key]  # Legacy inheritance marker.
-                    else:
-                        values[key] = normalize_field(key, values[key])
+                    values[key] = normalize_field(key, values[key])
         return raw, policy
-    except FileNotFoundError:
-        return {}, normalize_policy({})
-    except (OSError, ValueError, TypeError, AttributeError, OverflowError) as exc:
+    except (ValueError, TypeError, AttributeError, OverflowError) as exc:
         raise PreferencesError(f"Cannot verify {path} [{field}] ({type(exc).__name__}).") from None
 
 
@@ -119,8 +123,6 @@ def update_preferences(path, settings, changes, *, reset=False):
     path.parent.mkdir(parents=True, exist_ok=True)
     with file_lock(path.with_suffix(".os-lock")):
         raw, _ = read_preferences_file(path)
-        for obsolete in ("gemini_video_model", "quality_mode", "video_type"):
-            raw.pop(obsolete, None)
         if reset:
             raw = {key: value for key, value in raw.items()
                    if key not in (*ANALYSIS_FIELDS, "detail", "profile_analysis")}

@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import socket
 import sys
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
@@ -15,7 +17,7 @@ from pydantic import Field
 from . import __version__
 from .analysis_tasks import completed
 from .cache import report_json
-from .config import Settings, VALID_MEDIA_RESOLUTIONS, VALID_THINKING_LEVELS, parse_dir_list
+from .config import Settings, VALID_MEDIA_RESOLUTIONS, VALID_THINKING_LEVELS, parse_dir_list, use_project_settings
 from .gemini_profiles import ModelOverrideAuthorizationRequired, PaidAuthorizationRequired, model_id
 from .http_app import (
     VideoHttpASGIApp,
@@ -23,7 +25,11 @@ from .http_app import (
 )
 from .security import expand_allowed_hosts, is_loopback_host
 from .service import VideoMCPService
-from .tool_descriptions import INSPECT_VIDEO_DESCRIPTION, READ_TIMELINE_DESCRIPTION
+from .tool_descriptions import inspect_description, READ_TIMELINE_DESCRIPTION
+from .url_fetcher import parse_source
+from .models import parse_timestamp
+from .native_delivery import NativeDelivery, event, https_origin
+from .tool_diagnostics import stage
 from .web_login import SingleUserOAuthProvider
 
 
@@ -96,7 +102,7 @@ def _derive_public_base_url(
     return f"http://{host}:{port}"
 
 
-def build_mcp_server(service: VideoMCPService) -> Any:
+def build_mcp_server(service: VideoMCPService, *, delivery=None, portal_available: bool = True) -> Any:
     from mcp.server.mcpserver import MCPServer
     from mcp.server.mcpserver.exceptions import ToolError
     from mcp.types import CallToolResult, ImageContent, TextContent
@@ -104,12 +110,17 @@ def build_mcp_server(service: VideoMCPService) -> Any:
 
     from .tool_diagnostics import FreeOverrideAuthorizationRequired, WindowPlanError, tool_error
 
+    mode = delivery.mode if delivery else "off"
+
     class VideoToolError(ToolError):
         """Body already converted to safe, client-facing JSON."""
 
     class VideoServer(MCPServer):
         async def call_tool(self, name, arguments, *args, **kwargs):
             try:
+                if delivery and name in {"inspect_video", "probe_video", "get_video_analysis_progress",
+                                         "read_timeline_chunk", "zoom_in_frames"}:
+                    event("tool", tool=name, explicit_engine="engine" in (arguments or {}))
                 if name == "inspect_video" and isinstance(arguments, dict):
                     index = arguments.get("segment_index")
                     if index is not None and type(index) is not int:
@@ -117,7 +128,7 @@ def build_mcp_server(service: VideoMCPService) -> Any:
                             "SEGMENT_INDEX_INVALID", "segment_index must be an integer starting at 1.")))
                 return await super().call_tool(name, arguments, *args, **kwargs)
             except Exception as exc:
-                if name not in {"inspect_video", "probe_video", "zoom_in_frames", "read_timeline_chunk", "get_video_analysis_progress"}:
+                if name not in {"create_video_upload", "inspect_video", "probe_video", "zoom_in_frames", "read_timeline_chunk", "get_video_analysis_progress"}:
                     raise
                 cause = exc.__cause__
                 if isinstance(cause, ValidationError) or isinstance(exc, ValidationError):
@@ -130,7 +141,11 @@ def build_mcp_server(service: VideoMCPService) -> Any:
                     body = str(cause)
                 else:
                     raise
-                return CallToolResult(is_error=True, structured_content=json.loads(body),
+                failure = json.loads(body)
+                if delivery:
+                    event("failed", tool=name, error_code=failure["error_code"],
+                          diagnostic_id=failure["diagnostic_id"])
+                return CallToolResult(is_error=True, structured_content=failure,
                                       content=[TextContent(type="text", text=body)])
 
     mcp = VideoServer("vidinspect-mcp", version=__version__)
@@ -173,6 +188,39 @@ def build_mcp_server(service: VideoMCPService) -> Any:
         ))] = False,
     ) -> str:
         try:
+            planned = analysis_key is not None or segment_index is not None
+            selected = engine.strip().lower() if engine is not None else "default"
+            if selected not in {"default", "auto", "gemini", "local", "chatgpt"}:
+                raise ValueError("Unknown video engine.")
+            if planned:
+                if selected == "chatgpt":
+                    raise WindowPlanError("PLAN_PARAMETER_MISMATCH", "A saved segment requires its original engine.")
+            else:
+                if source is None:
+                    raise ValueError("Provide a video source.")
+                parsed = parse_source(source, remote_only=bool(delivery))
+                source = parsed.url
+                if selected == "chatgpt" or (mode == "default" and selected == "default" and parsed.bv):
+                    if not delivery:
+                        raise ValueError("ChatGPT media delivery is disabled on this endpoint.")
+                    if not parsed.public_id:
+                        raise ValueError("Use a public Bilibili BV video without credentials or unknown parameters, "
+                                         "optionally with one positive p parameter.")
+                    options = dict(api_profile=api_profile, detail=detail, force_refresh=force_refresh,
+                                   media_resolution=media_resolution, video_fps=video_fps,
+                                   adaptive_sampling=adaptive_sampling, segment_duration_sec=segment_duration_sec,
+                                   gemini_video_model=gemini_video_model, thinking_level=thinking_level,
+                                   model_override_authorized=model_override_authorized, paid_authorized=paid_authorized,
+                                   free_override_authorized=free_override_authorized)
+                    conflicts = [k for k, v in options.items() if v is not None and v is not False and v != ""]
+                    if conflicts:
+                        raise ValueError("Report options conflict with media delivery: " + ", ".join(conflicts))
+                    with stage("timestamp_validation"):
+                        start = parse_timestamp(start_time) if start_time else 0
+                        end = parse_timestamp(end_time) if end_time else None
+                        if end is not None and end <= start:
+                            raise ValueError("end_time must be later than start_time.")
+                    return json.dumps(delivery.prepare(parsed, start, end), ensure_ascii=False)
             if gemini_video_model is not None:
                 gemini_video_model = model_id(gemini_video_model)
                 if not model_override_authorized:
@@ -184,7 +232,8 @@ def build_mcp_server(service: VideoMCPService) -> Any:
             if api_profile == "free" and analysis_key is None and segment_index is None:
                 snapshot = service.gemini_admin()
             identity, execute = service.prepare_analysis(
-                _snapshot=snapshot,
+                _snapshot=snapshot, _parsed=None if planned else parsed,
+                remote_only=bool(delivery),
                 source=source,
                 engine=engine,
                 api_profile=api_profile,
@@ -208,8 +257,9 @@ def build_mcp_server(service: VideoMCPService) -> Any:
             if snapshot is not None and snapshot.policy["default_api_profile"] == "paid" and not free_override_authorized:
                 raise FreeOverrideAuthorizationRequired("Manager 默认使用 Paid，改用 Free 需要用户明确同意。尚未提交任务。")
             tasks = service.analysis_tasks
-            # A saved report need not wait behind two unrelated downloads.
-            cached = execute(cache_only=True) if not force_refresh and tasks.would_queue(identity) else None
+            cached = None
+            if not force_refresh and tasks.try_cache_first(identity, planned=planned):
+                cached = execute(cache_only=True)
             result = completed(cached) if cached else tasks.submit(
                 identity, execute, force_refresh=force_refresh, source=source, wait_seconds=SYNC_WAIT_SECONDS)
             if result.get("status") == "failed":
@@ -218,19 +268,20 @@ def build_mcp_server(service: VideoMCPService) -> Any:
             raise VideoToolError(tool_error(exc, source)) from None
         return json.dumps(result, ensure_ascii=False, indent=2)
 
-    inspect_video.__doc__ = INSPECT_VIDEO_DESCRIPTION
+    inspect_video.__doc__ = inspect_description(mode, portal_available=portal_available)
     mcp.tool(annotations=analyze, title="分析视频", meta=_activity(
         "正在分析视频", "已请求视频分析"))(inspect_video)
 
     @mcp.tool(annotations=ro, title="检查视频信息", meta=_activity(
         "正在检查视频信息", "已检查视频信息"))
     def probe_video(source: str, history_only: bool = False, history_offset: int = 0) -> str:
-        """检查视频信息和已有报告。仅有 B 站 BV 号时，先补全为 https://www.bilibili.com/video/<BV号>。
+        """检查视频信息和已有报告。可直接传完整 BV 号。
         history_only=true 只查本机缓存，不联网；短链接可用默认模式解析跳转并查时长等元数据。
         cached_reports 按保存时间从新到旧列出，每页 10 条。需要更多时把 next_history_offset 传入 history_offset。
         用 read_timeline_chunk(cache_key=...) 阅读相关报告，按内容和时间范围判断是否够用。覆盖完整仅指报告范围。查询不调用 Gemini。
         查完即结束此步骤。转入分析时切换活动提示，不再显示查询历史。"""
         try:
+            source = parse_source(source, remote_only=bool(delivery)).url
             result = service.probe_video(source, history_only=history_only, history_offset=history_offset)
         except Exception as exc:
             raise VideoToolError(tool_error(exc, source)) from None
@@ -242,7 +293,8 @@ def build_mcp_server(service: VideoMCPService) -> Any:
         """查询视频分析进度。默认手动查询，提交后不主动调用。用户每次询问只查一次，用原 task_id，不重复提交。
         单任务每次最多等 15 秒，成功或失败即返回。仍在排队或运行就简报当前阶段和已用时间，结束本轮。
         仅当用户明确要求“等到完成”或“自动查询”时，才用原 task_id 连续查询，保留工具活动提示，不反复发正文。成功或失败就停止续查。
-        已完成且需要报告时，用 cache_key 调用 read_timeline_chunk。查分段计划的完成情况只传 analysis_key，不循环查询计划。
+        result_status=partial 时直接使用本次 markdown 和 warnings，说明缺失内容，停止续查，不自动重试。
+        已保存且需要报告时，用 cache_key 调用 read_timeline_chunk。查分段计划的完成情况只传 analysis_key，不循环查询计划。
         Free 遇 503 可建议稍后再试，或经用户同意改用当前项目有额度的其他免费模型。不要自动重试或换模型。
         Free 因限流、配额或服务繁忙失败时，若用户未拒绝付费，主动说明还可在已启用 Paid 时另试付费分析。可能收费且不保证成功，须先单独获准，不能自动切换。
         完成或失败的任务记录保留 7 天，报告另有保存期限。"""
@@ -296,8 +348,9 @@ def build_mcp_server(service: VideoMCPService) -> Any:
         默认返回图片，请在本次调用中查看原始图片块（native image）。在 ChatGPT 中优先遍历 result.content_items，
         按顺序用 image(block) 等方式输出图片块。仅当 result.content 是数组时才遍历它。只需时间等信息时用 return_images=false。"""
         try:
+            parsed = parse_source(source, remote_only=bool(delivery))
             result = service.zoom_in_frames(
-                source=source,
+                source=parsed.url, _parsed=parsed,
                 start_time=start_time,
                 end_time=end_time,
                 count=count,
@@ -317,11 +370,22 @@ def build_mcp_server(service: VideoMCPService) -> Any:
         except Exception as exc:
             raise VideoToolError(tool_error(exc, source)) from None
 
-    @mcp.tool(annotations=ro_ticket)
+    if delivery:
+        return mcp
+
     def create_video_upload(valid_minutes: int = 15) -> str:
         """用户要分析本地视频时，生成一次性上传链接。把完整 upload_url（含 #ticket）交给用户，保留 upload_id 供查询。默认 15 分钟有效。"""
+        if not portal_available:
+            raise VideoToolError(json.dumps({
+                "error_code": "UPLOAD_PORTAL_UNAVAILABLE",
+                "message": "此入口没有上传门户，请使用已配置并获授权的普通上传服务。",
+            }, ensure_ascii=False))
         result = service.create_video_upload(valid_minutes=valid_minutes)
         return json.dumps(result, ensure_ascii=False, indent=2)
+
+    if not portal_available:
+        create_video_upload.__doc__ = "此入口没有上传门户，无法签发上传链接。"
+    mcp.tool(annotations=ro_ticket)(create_video_upload)
 
     @mcp.tool(annotations=ro_local)
     def get_video_upload_status(upload_id: str) -> str:
@@ -332,7 +396,7 @@ def build_mcp_server(service: VideoMCPService) -> Any:
     @mcp.tool(annotations=ro_local)
     def check_environment() -> str:
         """排查运行环境或授权问题时使用。检查 Python、FFmpeg、yt-dlp、Deno、依赖、OAuth 和 Free/Paid 配置。普通分析可直接调用 inspect_video。"""
-        return json.dumps(service.check_environment(), ensure_ascii=False, indent=2)
+        return json.dumps(service.check_environment(portal_available=portal_available), ensure_ascii=False, indent=2)
 
     return mcp
 
@@ -351,9 +415,17 @@ def build_streamable_http_asgi_app(
     auth_token: str = "",
     oauth_provider: SingleUserOAuthProvider | None = None,
     mcp_only: bool = False,
+    delivery: NativeDelivery | None = None,
 ) -> Any:
     """Build Streamable HTTP ASGI app wrapped with Host guard, OAuth 2.1, static Bearer, and Upload UI."""
     streamable_http_path = "/" + streamable_http_path.strip().lstrip("/")
+    if delivery:
+        mcp_only = True
+        if not oauth_provider or auth_token or disable_host_check or not is_loopback_host(host):
+            raise ValueError("Chat delivery requires a Host-checked OAuth-only loopback listener.")
+        if delivery.origin != oauth_provider.public_base_url:
+            raise ValueError("OAuth and media delivery require the same HTTPS origin.")
+        allowed_hosts = [urlsplit(delivery.origin).netloc]
     asgi_app = mcp.streamable_http_app(
         host=host,
         streamable_http_path=streamable_http_path,
@@ -385,6 +457,7 @@ def build_streamable_http_asgi_app(
         oauth_provider=oauth_provider,
         upload_manager=None if mcp_only else service.uploads,
         service=None if mcp_only else service,
+        delivery=delivery,
     )
 
 
@@ -418,7 +491,8 @@ def _run_http_listeners(uvicorn, remote_app, local_app, *, host, port, local_por
             local_socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         local_socket.bind(local_address)
         with socket.create_server((host, port), family=remote_family) as remote_socket:
-            sys.stderr.write(f"Local MCP listening on http://127.0.0.1:{local_port}{local_app.mcp_path}\n")
+            if not remote_app.delivery:
+                sys.stderr.write(f"Local MCP listening on http://127.0.0.1:{local_port}{local_app.mcp_path}\n")
             uvicorn.Server(config).run(sockets=[remote_socket, local_socket])
 
 
@@ -438,6 +512,7 @@ def run_mcp_server(
     auth_token: str = "",
     oauth_provider: SingleUserOAuthProvider | None = None,
     local_http_port: int | None = None,
+    delivery: NativeDelivery | None = None,
 ) -> None:
     """Run the official STDIO or wrapped Streamable HTTP transport."""
     if transport == "streamable-http":
@@ -447,10 +522,13 @@ def run_mcp_server(
         if auth_token.strip():
             modes.append("Static Bearer")
         auth_label = " + ".join(modes) if modes else "anonymous"
-        sys.stderr.write(
-            f"Starting vidinspect-mcp (mcp_v2, {auth_label}, Upload UI enabled) Streamable HTTP endpoint at "
-            f"http://{host}:{port}{streamable_http_path}\n"
-        )
+        if delivery:
+            event("starting")
+        else:
+            sys.stderr.write(
+                f"Starting vidinspect-mcp (mcp_v2, {auth_label}, Upload UI enabled) Streamable HTTP endpoint at "
+                f"http://{host}:{port}{streamable_http_path}\n"
+            )
         import uvicorn
 
         asgi_app = build_streamable_http_asgi_app(
@@ -465,11 +543,12 @@ def run_mcp_server(
             disable_host_check=disable_host_check,
             auth_token=auth_token,
             oauth_provider=oauth_provider,
+            delivery=delivery,
         )
         uv_kwargs: dict[str, Any] = {
             "host": host,
             "port": port,
-            "log_config": build_redacted_uvicorn_log_config(),
+            "log_config": build_redacted_uvicorn_log_config(private=bool(delivery)),
         }
         if local_http_port is not None:
             local_security = {
@@ -478,7 +557,7 @@ def run_mcp_server(
                     f"http://127.0.0.1:{local_http_port}", f"http://localhost:{local_http_port}",
                 ],
             }
-            local_mcp = build_mcp_server(service)
+            local_mcp = build_mcp_server(service, portal_available=asgi_app.uploads is not None)
             local_app = build_streamable_http_asgi_app(
                 local_mcp,
                 service,
@@ -617,6 +696,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     args.path = "/" + args.path.strip().lstrip("/")
 
+    if argv is None:
+        use_project_settings()
     base_settings = Settings.from_env()
     auth_token = (args.auth_token or base_settings.http_auth_token).strip()
     oauth_passcode = (args.oauth_passcode or base_settings.oauth_passcode).strip()
@@ -629,6 +710,22 @@ def main(argv: list[str] | None = None) -> int:
 
     allowed_hosts = list(args.allowed_host)
     explicit_public_url = (args.public_base_url or base_settings.public_base_url).strip().rstrip("/")
+    mode = "off"
+    if args.transport == "streamable-http":
+        mode = os.environ.get("VIDEO_MCP_CHATGPT_DELIVERY", "off").strip()
+        if mode not in {"off", "explicit", "default"}:
+            parser.error("VIDEO_MCP_CHATGPT_DELIVERY must be off, explicit or default.")
+        if mode != "off":
+            try:
+                explicit_public_url = https_origin(explicit_public_url)
+            except ValueError as exc:
+                parser.error(str(exc))
+            if (not is_loopback_host(args.host) or not oauth_passcode or args.allow_anonymous
+                    or auth_token or args.disable_host_check):
+                parser.error("Chat delivery requires loopback, Host checks and OAuth only.")
+            if args.allow_unrestricted_local_files or args.allowed_media_dir:
+                parser.error("Chat delivery cannot serve local paths.")
+            args.disable_local_files = True
     if explicit_public_url:
         pub_host = urlsplit(explicit_public_url).netloc
         if pub_host and pub_host not in allowed_hosts:
@@ -703,22 +800,28 @@ def main(argv: list[str] | None = None) -> int:
         media_resolution=media_resolution,
         thinking_level=thinking_level,
     )
+    if mode != "off":
+        settings = replace(settings, public_bv_cache=True)
     service = VideoMCPService(settings=settings)
+    delivery = NativeDelivery(service, mode) if mode != "off" else None
 
     oauth_provider: SingleUserOAuthProvider | None = None
     if args.transport == "streamable-http" and oauth_passcode:
-        oauth_provider = SingleUserOAuthProvider(
-            public_base_url=public_base_url,
-            mcp_path=args.path,
-            admin_passphrase=oauth_passcode,
-            state_path=settings.cache_dir / "oauth_state.json",
-            static_client_id=oauth_client_id,
-            static_client_cred=oauth_client_cred,
-            static_redirect_uri=oauth_client_redirect_uri,
-        )
+        try:
+            oauth_provider = SingleUserOAuthProvider(
+                public_base_url=public_base_url,
+                mcp_path=args.path,
+                admin_passphrase=oauth_passcode,
+                state_path=settings.cache_dir / "oauth_state.json",
+                static_client_id=oauth_client_id,
+                static_client_cred=oauth_client_cred,
+                static_redirect_uri=oauth_client_redirect_uri,
+            )
+        except ValueError as exc:
+            parser.error(str(exc))
 
     try:
-        mcp = build_mcp_server(service)
+        mcp = build_mcp_server(service, delivery=delivery) if delivery else build_mcp_server(service)
     except ImportError:
         sys.stderr.write(
             f'Error: {args.transport} requires MCP SDK 2.x (pip install "mcp>=2.3.0,<3").\n'
@@ -740,7 +843,10 @@ def main(argv: list[str] | None = None) -> int:
         auth_token=auth_token,
         oauth_provider=oauth_provider,
         local_http_port=args.local_http_port,
+        delivery=delivery,
     )
+    if delivery:
+        event("stopped")
     return 0
 
 

@@ -83,7 +83,7 @@ def http_status(url: str, *, local: bool = False, initialize: bool = False, time
 
 def probe_runtime(config: Config) -> dict:
     code = (
-        "import json, video_mcp; from video_mcp.config import Settings; "
+        "import json, video_mcp; from video_mcp.config import Settings, use_project_settings; use_project_settings(); "
         "from video_mcp.service import VideoMCPService; "
         "print(json.dumps({'version':video_mcp.__version__, "
         "'environment':VideoMCPService(Settings.from_env()).check_environment()}, ensure_ascii=True))"

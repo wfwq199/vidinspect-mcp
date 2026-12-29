@@ -2,55 +2,34 @@
 
 from __future__ import annotations
 
-import os
-import re
-import tempfile
-from pathlib import Path
-
 from .operations import OperationError
 
 
-def atomic_bytes(path: Path, data: bytes, *, permissions_from: Path | None = None) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    stream = tempfile.NamedTemporaryFile(dir=path.parent, prefix=f".{path.name}.", delete=False)
-    stage = Path(stream.name)
-    try:
-        with stream:
-            if permissions_from is not None:
-                import win32security as security
-                # Restrict the empty staging file before it contains credentials.
-                info = security.DACL_SECURITY_INFORMATION
-                acl = security.GetFileSecurity(str(permissions_from), info).GetSecurityDescriptorDacl()
-                security.SetNamedSecurityInfo(str(stage), security.SE_FILE_OBJECT,
-                                              info | security.PROTECTED_DACL_SECURITY_INFORMATION,
-                                              None, None, acl, None)
-            stream.write(data)
-            stream.flush()
-            os.fsync(stream.fileno())
-        stage.replace(path)
-    finally:
-        stage.unlink(missing_ok=True)
-
-
 def parse_replacement(raw: bytes, key: str, *, variable: str) -> bytes:
+    from video_mcp.config import dotenv_entries, environment_key, profile_keys_from_values
+
     bom = raw.startswith(b"\xef\xbb\xbf")
     encoding = "utf-8-sig" if bom else "utf-8"
     text = raw.decode(encoding)
     lines = text.splitlines(keepends=True)
-    field = f"{variable}={key}"
-    pattern = re.compile(rf"^[ \t]*(?:export[ \t]+)?{re.escape(variable)}[ \t]*=")
+    entries = list(dotenv_entries(lines))
+    current = profile_keys_from_values([{name: value for _, name, value in entries}])
+    if any(value == key for name, value in current.items() if name != variable):
+        raise OperationError("Free 和 Paid 需要两个独立项目的密钥。")
     found = False
-    for index, line in enumerate(lines):
-        if pattern.match(line):
-            ending = line[len(line.rstrip("\r\n")):]
-            lines[index] = field + ending
+    for index, name, previous in entries:
+        if environment_key(name) == variable:
             found = True
+            if previous.strip() != key:
+                line = lines[index]
+                ending = line[len(line.rstrip("\r\n")):]
+                lines[index] = f"{name}={key}{ending}"
     if found:
         return "".join(lines).encode(encoding)
     ending = "\r\n" if "\r\n" in text else "\n"
     if text and not text.endswith(("\r", "\n")):
         text += ending
-    return (text + field + ending).encode(encoding)
+    return (text + f"{variable}={key}" + ending).encode(encoding)
 
 
 def normalize_api_key(raw: str) -> str:

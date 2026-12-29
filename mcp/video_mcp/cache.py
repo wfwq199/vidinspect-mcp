@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Iterator
 from urllib.parse import urlsplit, urlunsplit
 
-from .timeline import native_chapters, notice, row_in_window, uncovered_ranges, untimed_chapters
+from .timeline import notice, row_in_window, uncovered_ranges, untimed_chapters
 from .models import AudioPeak, TimelineSegment, VideoAnalysisReport, VideoMetadata, format_timestamp
 
 
@@ -46,17 +46,22 @@ def history_url(url: str) -> str:
 
 def media_stamp(path: Path):
     """Detect changes to a managed copy, including replacement and restored mtime."""
-    info = path.stat()
+    with path.open("rb") as stream:
+        return stream_stamp(stream)
+
+
+def stream_stamp(stream):
+    """Use the actual open descriptor, including the Windows file index."""
+    info = os.fstat(stream.fileno())
     changed = info.st_ctime_ns
     if os.name == "nt":
         # Windows st_ctime is creation time. FILE_BASIC_INFO also exposes ChangeTime.
         import ctypes
         import msvcrt
         basic = (ctypes.c_longlong * 5)()
-        with path.open("rb") as stream:
-            handle = ctypes.c_void_p(msvcrt.get_osfhandle(stream.fileno()))
-            if not ctypes.windll.kernel32.GetFileInformationByHandleEx(handle, 0, basic, ctypes.sizeof(basic)):
-                return None  # Cannot confirm an unchanged copy. Rehash it.
+        handle = ctypes.c_void_p(msvcrt.get_osfhandle(stream.fileno()))
+        if not ctypes.windll.kernel32.GetFileInformationByHandleEx(handle, 0, basic, ctypes.sizeof(basic)):
+            return None  # Cannot confirm an unchanged copy. Rehash it.
         changed = basic[3]
     return [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, changed]
 
@@ -140,6 +145,7 @@ def file_lock(lock_path: Path, timeout_sec: float = 10.0) -> Iterator[None]:
     deadline = time.monotonic() + timeout_sec
     with lock_path.open("a+b") as lock:
         lock.seek(0)
+        waited = False
         while True:
             try:
                 if os.name == "nt":
@@ -150,23 +156,24 @@ def file_lock(lock_path: Path, timeout_sec: float = 10.0) -> Iterator[None]:
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
             except (PermissionError, BlockingIOError) as exc:
+                waited = True
                 if time.monotonic() >= deadline:
                     raise TimeoutError(f"Timed out waiting for cache lock: {lock_path}") from exc
                 time.sleep(0.05)
-        yield
+        yield waited
 
 
 @contextlib.contextmanager
-def operation_lock(directory: Path):
-    """Fail fast on duplicate work."""
+def operation_lock(directory: Path, *, timeout_sec: float = 0):
+    """Fail fast by default. Anonymous downloads may await an existing publication."""
     from .tool_diagnostics import OperationInProgress
 
     with contextlib.ExitStack() as lock:
         try:
-            lock.enter_context(file_lock(directory / ".operation.lock", timeout_sec=0))
+            waited = lock.enter_context(file_lock(directory / ".operation.lock", timeout_sec=timeout_sec))
         except TimeoutError as exc:
             raise OperationInProgress("Concurrent cache operation.") from exc
-        yield
+        yield waited
 
 
 class AnalysisCache:
@@ -208,17 +215,16 @@ class AnalysisCache:
 
         return json_path, md_path
 
-    def load(self, cache_key: str, *, allow_legacy: bool = False) -> VideoAnalysisReport | None:
+    def load(self, cache_key: str) -> VideoAnalysisReport | None:
         json_path = self.report_json_path(cache_key)
         if not json_path.is_file():
             return None
         payload = json.loads(json_path.read_bytes())
-        return self._decode(cache_key, payload, allow_legacy)
+        return self._decode(cache_key, payload)
 
     @staticmethod
-    def _decode(cache_key, payload, allow_legacy):
-        versions = (3, CACHE_SCHEMA_VERSION) if allow_legacy else (CACHE_SCHEMA_VERSION,)
-        if (not isinstance(payload, dict) or payload.get("schema_version") not in versions
+    def _decode(cache_key, payload):
+        if (not isinstance(payload, dict) or payload.get("schema_version") != CACHE_SCHEMA_VERSION
                 or payload.get("cache_key") != cache_key):
             return None
         meta = VideoMetadata(**payload["metadata"])
@@ -265,18 +271,6 @@ class AnalysisCache:
             raw_model_output=payload.get("raw_model_output", ""),
         )
 
-        if payload["schema_version"] == 3:
-            report.warnings.append("Legacy report read by ID. Media identity and timeline have not been reverified.")
-        # Re-evaluate earlier v4 native failures in memory only, with the saved scope and diagnostic ID.
-        capture = report.analysis_capture
-        check = capture.get("timeline_validation") or {}
-        if (payload["schema_version"] == 4 and check.get("status") == "invalid"
-                and check.get("basis") == "model_response" and check.get("scope")
-                and not capture.get("adaptive_segments") and "unverified_chapters" not in capture
-                and (items := _model_chapters(report.raw_model_output))):
-            report.segments, revised = native_chapters(items, check["duration_sec"], *check["scope"])
-            revised["timeline_validation"]["diagnostic_id"] = check["diagnostic_id"]
-            capture.update(revised)
         from .adaptive import usable_report
         return report if usable_report(report) else None
 
@@ -309,7 +303,7 @@ class AnalysisCache:
                         continue
                 elif not local_binding or payload["analysis_capture"].get("local_binding") != local_binding:
                     continue
-                report = self._decode(key, payload, True)
+                report = self._decode(key, payload)
                 if report is None:
                     continue
                 capture = report.analysis_capture
@@ -338,7 +332,7 @@ class AnalysisCache:
                 "next_history_offset": end if end < len(matches) else None}
 
     def read_chunk(self, cache_key: str, start_sec: float | None, end_sec: float | None) -> dict[str, Any]:
-        report = self.load(cache_key, allow_legacy=True)
+        report = self.load(cache_key)
         if report is None:
             raise KeyError(f"No cached video analysis found for cache_key={cache_key!r}")
         capture = report.analysis_capture
@@ -436,7 +430,6 @@ def report_content(report, requested=None):
             unverified.append({"window": None, "chapters": chapters})
         rows = []
     elif not rows and report.raw_model_output:
-        # Older plain-text reports may lack a timeline_validation record.
         raw = report.raw_model_output
 
     def matches(row):
@@ -511,7 +504,7 @@ def report_page(chunk, selection, limit, cursor):
         elif isinstance(value, str) and value:
             yield {"path": path, "text": value, "length": len(value)}
         else:
-            raise ValueError("Inline setting too small for a report field. Use legacy content_offset=0.")
+            raise ValueError("Inline setting too small for a report field. Use content_offset=0.")
 
     records = (item for name, value in chunk.items() if name != "cache_key"
                for item in fields_of([name], value))
@@ -537,7 +530,7 @@ def report_page(chunk, selection, limit, cursor):
                 else:
                     hi = mid - 1
             if lo == offset:
-                raise ValueError("Inline setting too small for text. Use legacy content_offset=0.")
+                raise ValueError("Inline setting too small for text. Use content_offset=0.")
             item["text"] = value[offset:lo]
             if lo < len(value):
                 page["items"].append(item)

@@ -155,24 +155,6 @@ def encode_clip(ffmpeg: str, source: Path, work: Path, index: int, chunk: Segmen
     return target
 
 
-def segmentation_file(engine, source):
-    from .cache import is_url
-    from .url_fetcher import download_video, shared_media_dir
-
-    settings = engine.settings
-    return (download_video(
-        source, shared_media_dir(settings.cache_dir, source), ytdlp_bin=settings.ytdlp_bin,
-        cookies_from_browser=settings.ytdlp_cookies_from_browser, runner=engine.runner,
-    ) if is_url(source) else Path(source))
-
-
-def segmentation_media(engine, source):
-    from .media import probe_video
-
-    local = segmentation_file(engine, source)
-    return local, probe_video(local, ffprobe_bin=engine.settings.ffprobe_bin, runner=engine.runner)
-
-
 def segment_plan(duration, start_sec, end_sec, width, fps):
     start = start_sec or 0.0
     end = min(duration, end_sec) if end_sec is not None else duration
@@ -285,15 +267,16 @@ def window_time_usable(window):
     return window.get("timeline_validation", {}).get("status") == "valid"
 
 
-def analyze_adaptively(engine, source, work_dir, *, analysis, model, focus, start_sec, end_sec,
+def analyze_adaptively(engine, source, work_dir, *, media, analysis, model, focus, start_sec, end_sec,
                        request_receipts, selected_window=None, source_stamp=None, **analysis_args):
     from .timeline import uncovered_ranges, validate
+    from .url_fetcher import MediaQualificationError
 
     settings = engine.settings
     work_dir.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix="adaptive-", dir=work_dir) as scratch:
         work = Path(scratch)
-        local, metadata = segmentation_media(engine, source)
+        local, metadata = media
         fps = analysis["video_fps"]
         if selected_window is None:
             plan = segment_plan(metadata.duration_sec, start_sec, end_sec, analysis["segment_duration_sec"], fps)
@@ -327,12 +310,12 @@ def analyze_adaptively(engine, source, work_dir, *, analysis, model, focus, star
                     str(clip), work_dir=work, video_fps=chunk.fps, model=model,
                     focus=focus, request_receipts=request_receipts, clip_timecodes=True, **analysis_args,
                 )
-            except (SamplingError, OSError, ProfileError) as exc:
+            except (SamplingError, OSError, ProfileError, MediaQualificationError) as exc:
                 if selected_window is not None:
                     raise
                 first_error = first_error or exc
                 window.update(status="failed", error=json.loads(tool_error(exc)))
-                if isinstance(exc, ProfileError) and (
+                if isinstance(exc, (ProfileError, MediaQualificationError)) and (
                     not isinstance(exc, GeminiRequestError) or exc.code in {401, 403, 429}
                 ):
                     break

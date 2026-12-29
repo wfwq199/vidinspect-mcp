@@ -1,10 +1,10 @@
 {
   "project": "../mcp",
   "data_dir": "data",
-  "port": 8765,
+  "port": 18765,
   "public_base_url": "https://video.example.com",
-  "tunnel_name": "local-video-mcp",
+  "tunnel_name": "vidinspect-local",
   "tunnel_config": null,
   "tunnel_token_file": null,
-  "tunnel_metrics_port": 49312
+  "tunnel_metrics_port": 19312
 }

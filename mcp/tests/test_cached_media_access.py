@@ -8,6 +8,7 @@ from subprocess import CompletedProcess
 
 import pytest
 
+from conftest import fixture_download
 from video_mcp import media_storage, url_fetcher
 from video_mcp.tool_diagnostics import tool_error
 
@@ -30,7 +31,7 @@ def test_unreadable_cache_stops_before_network_or_decoder(tmp_path, monkeypatch)
     with monkeypatch.context() as patch:
         patch.setattr(url_fetcher, "readable_media", denied)
         with pytest.raises(PermissionError) as caught:
-            url_fetcher.download_video(URL, tmp_path, runner=lambda *_: pytest.fail("redownload"))
+            fixture_download(URL, tmp_path, runner=lambda *_: pytest.fail("redownload"))
     payload = tool_error(caught.value, URL)
     data = json.loads(payload)
     assert data["error_code"] == "MEDIA_CACHE_ACCESS_DENIED"
@@ -46,7 +47,7 @@ def test_download_failure_does_not_publish_on_permission_error(tmp_path, monkeyp
 
     monkeypatch.setattr(Path, "replace", fail)
     with pytest.raises(PermissionError) as caught:
-        url_fetcher.download_video(URL, tmp_path, runner=download)
+        fixture_download(URL, tmp_path, runner=download)
     assert json.loads(tool_error(caught.value))["error_code"] == "MEDIA_CACHE_ACCESS_DENIED"
     assert not (tmp_path / "video_low.mp4").exists()
 
@@ -113,7 +114,7 @@ def test_download_grants_same_account_without_inheriting_other_users(tmp_path, p
         return [dacl.GetAce(i) for i in range(dacl.GetAceCount())]
 
     parent_before = rules(tmp_path)
-    video = url_fetcher.download_video(URL, tmp_path, runner=download)
+    video = fixture_download(URL, tmp_path, runner=download)
     entries = rules(video)
     assert any(sid == user and mask & win32file.FILE_GENERIC_READ == win32file.FILE_GENERIC_READ
                for _, mask, sid in entries)
@@ -122,7 +123,7 @@ def test_download_grants_same_account_without_inheriting_other_users(tmp_path, p
     assert all(kind == sec.ACCESS_ALLOWED_ACE_TYPE and not flags and sid in allowed
                for (kind, flags), mask, sid in entries)
     assert rules(tmp_path) == parent_before
-    assert url_fetcher.download_video(URL, tmp_path, runner=lambda *_: pytest.fail("download")) == video
+    assert fixture_download(URL, tmp_path, runner=lambda *_: pytest.fail("download")) == video
     assert video.read_bytes() == b"video"
 
 
@@ -135,7 +136,7 @@ def test_reject_linked_staging_file_before_changing_permissions(tmp_path, public
         return CompletedProcess(argv, 0, "", "")
 
     with pytest.raises(PermissionError):
-        url_fetcher.download_video(URL, tmp_path, runner=link)
+        fixture_download(URL, tmp_path, runner=link)
     assert original.read_bytes() == b"original"
     assert not (tmp_path / "video_low.mp4").exists()
 
@@ -170,7 +171,7 @@ def test_real_read_denial_keeps_original_and_never_downloads(tmp_path, body, cap
         with pytest.raises(PermissionError):
             path.read_bytes()
         with pytest.raises(media_storage.MediaCacheAccessDenied) as err:
-            url_fetcher.download_video(URL, tmp_path, runner=lambda *_: pytest.fail("download"))
+            fixture_download(URL, tmp_path, runner=lambda *_: pytest.fail("download"))
         data = json.loads(tool_error(err.value))
         log = capsys.readouterr().err
         assert data["error_code"] == "MEDIA_CACHE_ACCESS_DENIED" and not err.value.busy
@@ -205,7 +206,7 @@ def test_real_reader_during_publish(tmp_path, public_media_dns, monkeypatch, sha
 
     monkeypatch.setattr(media_storage, "sleep", release)
     try:
-        video = url_fetcher.download_video(URL, tmp_path, runner=reader)
+        video = fixture_download(URL, tmp_path, runner=reader)
         assert video.read_bytes() == b"video" and len(calls) == 1
         assert len(waits) == (0 if share == 7 else 1)
     finally:
@@ -229,7 +230,7 @@ def test_persistent_lock_keeps_primary_error(tmp_path, public_media_dns, monkeyp
     monkeypatch.setattr(media_storage, "sleep", waits.append)
     try:
         with pytest.raises(media_storage.MediaCacheAccessDenied) as err:
-            url_fetcher.download_video(URL, tmp_path, runner=reader)
+            fixture_download(URL, tmp_path, runner=reader)
         data = json.loads(tool_error(err.value))
         assert err.value.busy and "in use" in data["message"] and not data["retryable"]
         assert data["stage"] == "media_cache" and len(handles) == 1 and 0 < len(waits) <= 6
@@ -318,6 +319,8 @@ def test_transient_rename_never_repeats_download(tmp_path, public_media_dns, mon
     original = Path.replace
 
     def replace(path, target):
+        if target.name != "video_low.mp4":
+            return original(path, target)
         attempts.append(path)
         if len(attempts) == 1:
             raise WinError(code)
@@ -325,21 +328,26 @@ def test_transient_rename_never_repeats_download(tmp_path, public_media_dns, mon
 
     monkeypatch.setattr(Path, "replace", replace)
     monkeypatch.setattr(media_storage, "sleep", lambda _: None)
-    video = url_fetcher.download_video(URL, tmp_path, runner=runner)
+    video = fixture_download(URL, tmp_path, runner=runner)
     assert video.read_bytes() == b"video" and runner.call_count == 1
     assert len(attempts) == 2 and attempts[0] == attempts[1]
 
 
 def test_ffmpeg_decodes_published_media(tmp_path, public_media_dns):
     from video_mcp.adaptive import run_ffmpeg
-    from video_mcp.media import extract_frames
+    from video_mcp.config import Settings
+    from video_mcp.media import default_command_runner, extract_frames
 
     def synthesize(argv):
+        if argv[0] == "ffprobe":
+            return default_command_runner(argv)
         dest = argv[argv.index("-o") + 1]
         run_ffmpeg("ffmpeg", ["-loglevel", "error", "-f", "lavfi", "-i",
                               "color=blue:size=96x64:rate=5", "-t", "1", "-c:v", "mpeg4", dest])
         return CompletedProcess(argv, 0, "", "")
 
-    video = url_fetcher.download_video(URL, tmp_path, runner=synthesize)
-    frames = extract_frames(video, [0, 0.4], tmp_path / "frames")
+    settings = Settings("test", tmp_path, 6000, "", "ffmpeg", "ffprobe", "yt-dlp")
+    copy = url_fetcher.download_video(settings, URL, url_fetcher.MediaTarget(tmp_path), synthesize, purpose="frames")
+    assert copy.metadata.video_codec == "mpeg4" and copy.tracks == "unknown"
+    frames = extract_frames(copy.path, [0, 0.4], tmp_path / "frames")
     assert [frame["timestamp_sec"] for frame in frames] == [0, 0.4]
