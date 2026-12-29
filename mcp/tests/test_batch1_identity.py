@@ -36,7 +36,9 @@ def test_t03_t15_bound_redirect_and_separate_reports(tmp_path, monkeypatch, publ
     downloads, calls = [], []
     def run(argv):
         if argv[0] == "ffprobe":
-            return CompletedProcess(argv,0,'{"format":{"duration":2},"streams":[]}',"")
+            return CompletedProcess(argv,0,'{"format":{"duration":2},"streams":['
+                '{"codec_type":"video","codec_name":"h264","width":160,"height":96},'
+                '{"codec_type":"audio","codec_name":"aac"}]}',"")
         if "--skip-download" not in argv:
             downloads.append(argv[-1])
             Path(argv[argv.index("-o")+1]).write_bytes(argv[-1].encode())
@@ -70,11 +72,9 @@ def test_t03_t15_bound_redirect_and_separate_reports(tmp_path, monkeypatch, publ
     assert len(calls) == 4
 
 
-def test_t31_t34_authenticated_old_id_and_new_key(tmp_path, monkeypatch):
-    old = "bbd2a64c96ea1dca676e"  # v3 key actually produced by the frozen T03 probe
+def test_t31_t34_authenticated_report_by_key(tmp_path, monkeypatch):
     source = "https://media.test/play?id=A"
-    new = build_cache_key(source,engine="gemini")
-    assert old != new
+    key = build_cache_key(source, engine="gemini")
     template, _, _ = fixture(tmp_path,None,monkeypatch)
     svc = VideoMCPService(replace(template.settings,expose_host_paths=False,allow_local_files=False))
     oauth = SingleUserOAuthProvider(public_base_url="https://video.example.com",mcp_path="/mcp",
@@ -86,30 +86,26 @@ def test_t31_t34_authenticated_old_id_and_new_key(tmp_path, monkeypatch):
     signed = source+"&sig=private-signature"
     secret = "AIza"+"x"*30
     with TestClient(app,base_url="https://video.example.com") as client:
-        for key, version in ((old,3),(new,4)):
-            path = svc.cache.report_json_path(key)
-            path.parent.mkdir()
-            raw = json.dumps({"schema_version":version, "cache_key":key, "source":signed,
-                    "engine_used":"gemini:offline", "summary":"saved "+key,
-                    "metadata":{"source":signed,"source_type":"url","title":signed},
-                    "segments":[{"start_sec":0,"end_sec":1,"visual":"scene "+secret}],
-                    "warnings":["Bearer confidential-token"]}).encode()
-            path.write_bytes(raw)
-            if key == old:
-                assert svc.cache.load(old) is None and svc.cache.load(new) is None
-            else:
-                assert svc.cache.load(new).summary == "saved "+key
-            rpc = {"id":1,"jsonrpc":"2.0","method":"tools/call",
-                   "params":{"name":"read_timeline_chunk","arguments":{"cache_key":key}}}
-            headers = {"Accept":"application/json, text/event-stream"}
-            assert client.post("/mcp",headers=headers,json=rpc).status_code == 401
-            headers["Authorization"]="Bearer invalid"
-            assert client.post("/mcp",headers=headers,json=rpc).status_code == 401
-            headers["Authorization"]="Bearer "+token
-            reply = client.post("/mcp",headers=headers,json=rpc)
-            assert reply.status_code == 200 and not reply.json()["result"].get("isError")
-            assert all(s not in reply.text for s in ("private-signature",secret,"confidential-token"))
-            data = json.loads(reply.json()["result"]["content"][0]["text"])
-            assert data["summary"] == "saved "+key and data["cache_key"] == key
-            assert data["segments"][0]["visual"].startswith("scene ")
-            assert path.read_bytes() == raw
+        path = svc.cache.report_json_path(key)
+        path.parent.mkdir()
+        raw = json.dumps({"schema_version":4, "cache_key":key, "source":signed,
+                "engine_used":"gemini:offline", "summary":"saved "+key,
+                "metadata":{"source":signed,"source_type":"url","title":signed},
+                "segments":[{"start_sec":0,"end_sec":1,"visual":"scene "+secret}],
+                "warnings":["Bearer confidential-token"]}).encode()
+        path.write_bytes(raw)
+        assert svc.cache.load(key).summary == "saved "+key
+        rpc = {"id":1,"jsonrpc":"2.0","method":"tools/call",
+               "params":{"name":"read_timeline_chunk","arguments":{"cache_key":key}}}
+        headers = {"Accept":"application/json, text/event-stream"}
+        assert client.post("/mcp",headers=headers,json=rpc).status_code == 401
+        headers["Authorization"]="Bearer invalid"
+        assert client.post("/mcp",headers=headers,json=rpc).status_code == 401
+        headers["Authorization"]="Bearer "+token
+        reply = client.post("/mcp",headers=headers,json=rpc)
+        assert reply.status_code == 200 and not reply.json()["result"].get("isError")
+        assert all(s not in reply.text for s in ("private-signature",secret,"confidential-token"))
+        data = json.loads(reply.json()["result"]["content"][0]["text"])
+        assert data["summary"] == "saved "+key and data["cache_key"] == key
+        assert data["segments"][0]["visual"].startswith("scene ")
+        assert path.read_bytes() == raw

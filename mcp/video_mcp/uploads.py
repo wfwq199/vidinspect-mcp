@@ -67,8 +67,6 @@ class UploadRecord:
     size_bytes: int = 0
     sha256: str = ""
     subtitle_relpath: str = ""
-    # Kept only on disk so older servers can still read records after a rollback.
-    max_bytes: int | None = None
 
     def is_expired(self, now: float | None = None) -> bool:
         return (time.time() if now is None else now) >= self.expires_at

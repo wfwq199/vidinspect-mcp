@@ -7,7 +7,7 @@ import pytest
 from test_p0_p1 import fixture
 from video_mcp.adaptive import retain_window_chapters
 from video_mcp.models import VideoMetadata
-from video_mcp.timeline import native_chapters, validate
+from video_mcp.timeline import native_chapters
 
 
 def native(tmp_path, monkeypatch, intervals, duration=762.9):
@@ -32,7 +32,7 @@ def native(tmp_path, monkeypatch, intervals, duration=762.9):
     return service, result, chunk
 
 
-def test_round_whole_end_and_read_old_v4_without_rewriting(tmp_path, monkeypatch):
+def test_round_whole_end_and_read_without_rewriting(tmp_path, monkeypatch):
     service, result, chunk = native(tmp_path, monkeypatch, [(0,700),(700,763.0)])
     assert chunk["timeline_validation"]["status"] == "valid"
     assert chunk["analysis_coverage"] == {"complete":True,"unanalyzed_ranges":[]}
@@ -42,12 +42,8 @@ def test_round_whole_end_and_read_old_v4_without_rewriting(tmp_path, monkeypatch
     assert row["time_validation"]["reason"] == "INTEGER_END_ROUNDING"
     assert "762.9" in result["markdown"] and "calibrated" in result["markdown"]
     key = result["cache_key"]
-    old = service.cache.load(key)
-    old.segments[-1].time_validation = None
-    old.segments[-1].end_sec = 763
-    check = validate(old.segments, 762.9, None, None)
-    old.analysis_capture["timeline_validation"] = check
-    path, _ = service.cache.save(old)
+    check = chunk["timeline_validation"]
+    path = service.cache.report_json_path(key)
     before = path.read_bytes()
     for _ in range(2):
         view = service.read_timeline_chunk(key, 720, 762.9)

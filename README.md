@@ -8,7 +8,15 @@
 
 **无需 Gemini 密钥即可取帧。** 给助手一个视频链接或本地文件，让它按时间提取画面、根据字幕和音频特征整理时间线，或查找已有报告。需要结合画面、对白和背景音乐分析时，再启用 Gemini。
 
+**在 Chat 中只发一个 BV 号**（试验性）。支持原生视频工具的当前模型可以通过[独立的 Chat 入口](docs/chat-delivery.md)取片、看画面和听原声。只接受公开 BV 视频。一次指定本地或 Gemini 不会改变后续默认值。首次安装默认关闭交付。
+
+本地分析返回 `result_status=partial` 时，直接阅读本次提纲和警告。后台任务用原 `task_id` 取回结果。只有已保存的报告才有可读的 `cache_key`。刷新只使用当次获取的字幕。下载的在线影片缺少音轨且无法确认来源无声时，仍可取帧，完整分析与原生交付会停止。已保存的分段可直接读。待分析或强刷的分段需要原片仍合格。原片失效时，用原链接和参数重建计划，同内容可以恢复原进度。视频文件清理后，最新内容的完整摘要和同参数报告仍在时，按链接直接读取该报告。普通命中不主动探测远端换片。详见[交付与恢复](docs/chat-delivery.md#交付与恢复)。
+
+按键读取的是保存时的报告。按链接分析时，系统会核对当前访问配置和已知片源。补声或换片后，旧报告仍可按键读取。浏览器配置切换或清空后，首次分析可能需要重新取片。来源的无声声明出现冲突时，可在原入口重试，无需先运行另一种分析。Free 和 Paid 均按实际提交时的启用状态执行。已发出的请求可能产生用量，请先核对回执和已完成分段。
+
 ## AI 辅助安装
+
+如果用户已选择当前模型观看公开 BV，按[专用入口安装与验收](docs/chat-delivery.md)完成。为新项目建立独立连接与 OAuth。重启本项目时沿用已确认的接入信息。专用入口没有上传、设置或环境工具，依赖检查在本机执行。附加回环也无法签发上传链接。暂停、恢复注册和永久撤销请按[恢复说明](docs/chat-delivery.md#停止撤销与回滚)分别处理。下面的常规安装流程仍适用于原有入口。
 
 把仓库链接和“帮我安装”发给能在电脑上运行命令的 AI 助手（如 Codex、Claude Code 或 Cursor），或直接复制下面这句话。
 
@@ -25,8 +33,8 @@
 <details>
 <summary>安装助手清单（用户无需复制）</summary>
 
-1. **安装或复用。** 检查现有安装，保留配置。新装时从[最新正式版](https://github.com/wfwq199/vidinspect-mcp/releases/latest)下载以 `-MIT-Source.zip` 结尾的源码包和 `SHA256SUMS.txt`，核对 SHA-256 后解压到独立目录。默认不启用 Paid，不对外开放服务。
-2. **配置本机。** 按[安装步骤](#获取源码和依赖)补齐 Python、FFmpeg 和 ffprobe，在 `mcp/.venv` 安装依赖。Windows 上检查 Tkinter，配置[管理器](#windows-管理器)，为 `manager/start-manager.cmd` 创建桌面快捷方式。若客户端支持本机 MCP，备份配置后按[接入示例](#接入本机-mcp-客户端)用绝对路径添加 `vidinspect`，保留其他服务。
+1. **独立安装。** 核对本次完整源码包的 SHA-256，在新目录解压。为本项目单独配置 `mcp/.env`、管理器、缓存和客户端连接。保留其他安装，不导入它们的配置、授权、历史或用量。Paid 初始关闭。共用外部计费项目时，本地账本只反映本实例的用量。
+2. **配置本机。** 按[安装步骤](#获取源码和依赖)补齐 Python、FFmpeg 和 ffprobe，在 `mcp/.venv` 安装依赖。Windows 上检查 Tkinter，配置[管理器](#windows-管理器)，为 `manager/start-manager.cmd` 创建桌面快捷方式。若客户端支持本机 MCP，备份配置后按[接入示例](#接入本机-mcp-客户端)用绝对路径添加 `vidinspect_local`，保留其他服务。
 3. **验证取帧。** 运行 `vidinspect-check --strict`。用 FFmpeg 在独立目录生成 6 秒测试视频，包含画面变化和提示音，可用时加一句本地合成语音。不要读取私人视频。通过客户端调用 `check_environment`，再用 `zoom_in_frames` 从前 5 秒取 4 帧，设 `pad_sec=0`，确认收到拼图。仅用管理器时，在“关键帧”中验证取帧。
 4. **需要重载时。** 说明如何重载或重启。可以用本地 SDK 预检，但仍要标明客户端待验证。把下面的占位符换成实际路径，给用户一句可直接复制到新对话的话：
    > 我已重启，请按 https://github.com/wfwq199/vidinspect-mcp 的 AI 安装引导继续，先用 VidInspect 的 `check_environment` 检查环境，再用 `zoom_in_frames` 验证 `<测试视频绝对路径>`，然后帮我确认是否需要 Gemini 和远程接入。
@@ -111,7 +119,7 @@ Windows 建议把缓存放在本机私有的 NTFS 目录，避免使用 FAT32 �
 
 ### Gemini 网页端兼容性
 
-- **B 站视频**建议直接粘贴完整链接。VidInspect v1.0.1 不接受单独的 BV 号。若由助手补全网址，Gemini 网页端可能会拦截该链接。
+- **B 站视频**可以直接传完整 BV 号，分析、历史查询和取帧共用服务端补全。Gemini 网页端的图片显示问题单独排查。
 - **查看画面**时，`zoom_in_frames` 默认返回图片和时间戳。实测中，服务端已生成拼图，但 Gemini 网页端的助手只看到了时间戳和缓存路径。此时仍可读取分析报告。请让助手注明哪些描述来自报告，避免将其当作直接看图的结果。
 
 ## 获取源码和依赖
@@ -165,12 +173,12 @@ mcp/.venv/bin/vidinspect-check --strict
 
 **Claude Desktop / Cursor / Antigravity · JSON**
 
-将 `vidinspect` 条目合并到客户端的 `mcpServers` 中。[Antigravity](https://antigravity.google/docs/mcp/) 的应用、IDE 和 CLI 使用 `mcp_config.json`。
+将 `vidinspect_local` 条目合并到客户端的 `mcpServers` 中。[Antigravity](https://antigravity.google/docs/mcp/) 的应用、IDE 和 CLI 使用 `mcp_config.json`。
 
 ~~~json
 {
   "mcpServers": {
-    "vidinspect": {
+    "vidinspect_local": {
       "command": "C:/path/to/mcp/.venv/Scripts/python.exe",
       "args": ["C:/path/to/mcp/stdio_server.py"]
     }
@@ -181,7 +189,7 @@ mcp/.venv/bin/vidinspect-check --strict
 **Codex · TOML**
 
 ~~~toml
-[mcp_servers.vidinspect]
+[mcp_servers.vidinspect_local]
 command = "C:/path/to/mcp/.venv/Scripts/python.exe"
 args = ["C:/path/to/mcp/stdio_server.py"]
 ~~~
@@ -231,12 +239,14 @@ if (!(Test-Path .\manager\manager.json)) { Copy-Item .\manager\manager.example.j
 本地文件取帧无须设置代理。若浏览器能看视频，MCP 却无法读取链接，请检查**运行 MCP 的电脑**。视频下载器不会自动读取 Windows 系统代理设置。
 
 1. 如果需要上游代理，在 `mcp/.env` 中加入 `VIDEO_MCP_UPSTREAM_PROXY=http://127.0.0.1:7890`。这是示例，请换成实际的 HTTP 或 HTTPS 代理地址。仅支持 SOCKS 的端口不适用。
-2. 保存后重启对应的 MCP 进程。本机 STDIO 用户可重启客户端。进程中已有的同名环境变量优先于文件。命中 `NO_PROXY` 的域名会直连。其他地址优先用上述专用变量，再查 `HTTPS_PROXY` 或 `HTTP_PROXY`。
+2. 保存后重启对应的 MCP 进程。本机 STDIO 用户可重启客户端。独立启动入口忽略继承的项目配置。命中 `NO_PROXY` 的域名会直连。其他地址优先用上述专用变量，再查 `HTTPS_PROXY` 或 `HTTP_PROXY`。
 3. 即使使用代理，本机 DNS 仍须解析出公网地址。若提示地址受限，请检查视频、跳转及媒体域名的解析结果。Fake-IP 可能返回 `198.18.x.x` 等受限地址。可请网络管理员确认解析设置，或改用有权访问的本地文件。
 
 [代理选择顺序及错误排查](mcp/README.md#video-proxy-and-dns) · 反馈问题时请保留错误码、阶段和诊断编号，勿公开代理凭据、完整链接或 `.env`。
 
 ## 八个工具
+
+下表适用于原有模式。专用 Chat 入口只公布分析、查询、进度、回读和取帧五项工具。
 
 | 工具 | 用途 |
 | --- | --- |

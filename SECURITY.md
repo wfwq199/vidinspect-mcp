@@ -1,5 +1,23 @@
 # Security policy · 安全策略
 
+## Experimental Chat delivery · 试验性原片交付
+
+Use a single-user, OAuth-only loopback service behind one explicitly approved HTTPS origin. Keep the Host check enabled. Only expose the paths in the [deployment guide](docs/chat-delivery.md#english). Disable access logging and request capture at every proxy and diagnostic exporter. The path itself is a bearer credential. A recipient can repeatedly download and keep the entire file during the 300-second window, including when only a time interval was requested.
+
+仅允许来源可确认的匿名公开 BV 进入 `public-bv/`。禁止把旧缓存、登录态媒体或上传文件迁入该目录。私有状态只允许本实例写入，禁止把 .env、OAuth 状态、日志、缓存或取件地址放进工单和诊断包。怀疑链接泄露时立即停止转发并停止该 Python 服务，按需撤销对应授权与节点。已交付副本无法追回。
+
+不同浏览器配置分别定位私有媒体。同一配置中的账号变化无法由配置名识别，配置摘要也不能隔离有权读取同一实例历史的人。不同信任范围应继续分开实例和目录。
+
+Browser settings separate media selections. A setting cannot identify the signed-in account. Its digest does not isolate report history between users of a shared instance. Keep separate instances and storage for separate trust boundaries.
+
+Registration and token rotation take effect only after the OAuth state file is replaced. On a storage failure the server returns HTTP 503. Preserve the existing state and restore access to the private directory. Task receipts can include a redacted subtitle excerpt for seven days. Keep them private.
+
+Stopping Python revokes media tickets. Unexpired OAuth grants survive a restart or owner passcode change. Follow [instance-wide revocation](docs/chat-delivery.md#recovery-and-revocation) only within the authorized scope.
+
+注册或换发令牌遇到写入失败时，服务返回 HTTP 503。修复私有目录的读写权限并保留原状态。任务回执可能含脱敏后的字幕片段，按原任务期限保存 7 天，请勿对外分享。
+
+停止服务后，未过期的 OAuth 授权仍保存在私有状态中。整实例撤销会影响所有连接，操作前请核对[授权范围和恢复方式](docs/chat-delivery.md#停止撤销与回滚)。
+
 ## Scope · 支持范围
 
 Security reports are welcome for the latest 1.0.x release of the MCP server, Windows Manager and their packaging scripts. Include the affected version, transport and operating system.

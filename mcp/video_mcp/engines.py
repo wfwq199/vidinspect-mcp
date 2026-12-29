@@ -37,8 +37,10 @@ from .subtitles import (
     slice_cues,
 )
 from .timeline import native_chapters
-from .tool_diagnostics import OperationInProgress
-from .url_fetcher import shared_media_dir, detect_platform, download_video, fetch_url_metadata_and_subtitles
+from .tool_diagnostics import DeliveryError, OperationInProgress
+from .url_fetcher import (
+    MissingAudioTrack, download_video, detect_platform, fetch_url_metadata_and_subtitles,
+)
 
 STRUCTURED_PROMPT_TEMPLATE = """You are an expert multimodal video analyst watching this video with synchronized picture AND native audio (dialogue, sound effects, and background music).
 
@@ -231,6 +233,8 @@ def _default_gemini_caller(
                 video_metadata=video_meta,
             ), prompt]
         elif local_video is not None:
+            if usage:
+                usage.authorize(profile.name, model_name, profile_policy)
             with diagnostics.stage("files_upload"):
                 uploaded = client.files.upload(file=str(local_video))
             with diagnostics.stage("files_poll"):
@@ -269,37 +273,22 @@ def _default_gemini_caller(
                 close()
 
 
-def _backfill_metadata_from_local_file(
-    metadata: VideoMetadata,
-    local_video: Path,
-    *,
-    ffprobe_bin: str,
-    runner: CommandRunner,
-    require_duration: bool = False,
-) -> float | None:
-    """Backfill duration/dimensions/codecs via ffprobe when Tier-1 URL metadata omits them (e.g. direct MP4 URLs)."""
-    if not require_duration and metadata.duration_sec > 0 and metadata.width > 0 and metadata.height > 0:
-        return
-    try:
-        probed = probe_video(local_video, ffprobe_bin=ffprobe_bin, runner=runner)
-    except Exception:
-        return
-    if (require_duration or metadata.duration_sec <= 0) and probed.duration_sec > 0:
+def _apply_probe(metadata: VideoMetadata, probed: VideoMetadata, *, require_duration=False):
+    """Merge URL information with the measured properties of the selected copy."""
+    if require_duration or metadata.duration_sec <= 0:
         metadata.duration_sec = probed.duration_sec
-    if metadata.width <= 0 and probed.width > 0:
+    if metadata.width <= 0:
         metadata.width = probed.width
-    if metadata.height <= 0 and probed.height > 0:
+    if metadata.height <= 0:
         metadata.height = probed.height
     if metadata.fps <= 0 and probed.fps > 0:
         metadata.fps = probed.fps
-    if not metadata.audio_codec and probed.audio_codec:
-        metadata.audio_codec = probed.audio_codec
-    if not metadata.video_codec and probed.video_codec:
+    metadata.audio_codec = probed.audio_codec
+    if not metadata.video_codec:
         metadata.video_codec = probed.video_codec
     if metadata.file_size_bytes <= 0 and probed.file_size_bytes > 0:
         metadata.file_size_bytes = probed.file_size_bytes
-    if not probed.has_audio and not metadata.audio_codec:
-        metadata.has_audio = False
+    metadata.has_audio = probed.has_audio
     return probed.duration_sec
 
 
@@ -316,6 +305,22 @@ class GeminiNativeEngine:
         self.settings = settings
         self.runner = runner
         self.gemini_caller = gemini_caller or _default_gemini_caller
+
+    def prepare_url(self, source, target):
+        warnings = []
+        try:
+            metadata = fetch_url_metadata_and_subtitles(
+                source, None, private=self.settings.public_bv_cache,
+                ytdlp_bin=self.settings.ytdlp_bin,
+                cookies_from_browser=self.settings.ytdlp_cookies_from_browser, runner=self.runner,
+            ).metadata
+        except Exception as exc:
+            warnings.append(f"Tier-1 metadata probe skipped ({type(exc).__name__}).")
+            metadata = VideoMetadata(source=source, source_type="url", title=source, platform=detect_platform(source))
+        video = download_video(self.settings, source, target, self.runner, purpose="analysis",
+                               source_codec=metadata.audio_codec)
+        _apply_probe(metadata, video.metadata, require_duration=True)
+        return video, metadata, warnings
 
     def analyze(
         self,
@@ -335,6 +340,7 @@ class GeminiNativeEngine:
         profile_policy=None,
         usage=None,
         clip_timecodes: bool = False,
+        prepared=None,
     ) -> VideoAnalysisReport:
         warnings: list[str] = []
         local_video: Path | None = None
@@ -342,42 +348,13 @@ class GeminiNativeEngine:
         duration = None
         metadata: VideoMetadata
 
-        if is_url(source):
-            platform = detect_platform(source)
-            if platform == "youtube":
-                youtube_url = source
-                metadata = VideoMetadata(
-                    source=source,
-                    source_type="url",
-                    title=source,
-                    has_audio=True,
-                    platform="youtube",
-                )
-            else:
-                try:
-                    fetched = fetch_url_metadata_and_subtitles(
-                        source,
-                        work_dir,
-                        ytdlp_bin=self.settings.ytdlp_bin,
-                        cookies_from_browser=self.settings.ytdlp_cookies_from_browser,
-                        runner=self.runner,
-                    )
-                    metadata = fetched.metadata
-                    warnings.extend(fetched.warnings)
-                except Exception as exc:
-                    warnings.append(f"Tier-1 metadata probe skipped: {exc}")
-                    metadata = VideoMetadata(source=source, source_type="url", title=source, platform=platform)
-
-                local_video = download_video(
-                    source,
-                    shared_media_dir(self.settings.cache_dir, source),
-                    ytdlp_bin=self.settings.ytdlp_bin,
-                    cookies_from_browser=self.settings.ytdlp_cookies_from_browser,
-                    runner=self.runner,
-                )
-                duration = _backfill_metadata_from_local_file(
-                    metadata, local_video, ffprobe_bin=self.settings.ffprobe_bin, runner=self.runner, require_duration=True
-                )
+        if prepared:
+            video, metadata, warnings = prepared
+            local_video = video.path
+            duration = metadata.duration_sec
+        elif is_url(source):
+            youtube_url = source
+            metadata = VideoMetadata(source=source, source_type="url", title=source, has_audio=True, platform="youtube")
         else:
             local_video = Path(source).expanduser().resolve()
             if not local_video.is_file():
@@ -440,10 +417,12 @@ class GeminiNativeEngine:
         from .gemini_diagnostics import redact_error
         from .gemini_profiles import ProfileError
 
-        if profile.name == "paid":
-            if usage is None:
-                raise ProfileError("Paid budget unverified: missing ledger.")
-            usage.preflight_paid(model, profile_policy)
+        if profile.name == "paid" and usage is None:
+            raise ProfileError("Paid budget unverified: missing ledger.")
+        # Avoid SDK setup for an already blocked Paid request. A competing request
+        # can become pending during setup, before the default caller uploads.
+        if usage and (profile.name == "paid" or self.gemini_caller is not _default_gemini_caller):
+            usage.authorize(profile.name, model, profile_policy)
         try:
             raw_text = self.gemini_caller(
                 profile.key, model, local_video, youtube_url, prompt,
@@ -451,7 +430,7 @@ class GeminiNativeEngine:
                 video_fps=video_fps, start_sec=eff_start_sec, end_sec=eff_end_sec,
                 request_receipts=request_receipts, profile=profile, profile_policy=profile_policy, usage=usage,
             )
-        except ProfileError:
+        except (ProfileError, DeliveryError, OperationInProgress):
             raise
         except Exception as exc:
             code = getattr(exc, "code", None)
@@ -517,16 +496,20 @@ class LocalFallbackEngine:
         media_resolution: str = "medium",
         start_sec: float | None = None,
         end_sec: float | None = None,
+        target=None,
     ) -> VideoAnalysisReport:
         work_dir.mkdir(parents=True, exist_ok=True)
         warnings: list[str] = []
+        partial = False
         raw_cues: list[SubtitleCue] = []
+        binding = ""
         local_video: Path | None = None
 
         if is_url(source):
             fetched = fetch_url_metadata_and_subtitles(
                 source,
                 work_dir,
+                private=self.settings.public_bv_cache,
                 ytdlp_bin=self.settings.ytdlp_bin,
                 cookies_from_browser=self.settings.ytdlp_cookies_from_browser,
                 runner=self.runner,
@@ -534,43 +517,47 @@ class LocalFallbackEngine:
             metadata = fetched.metadata
             raw_cues = fetched.subtitle_cues
             warnings.extend(fetched.warnings)
-            if detail != "low" or not raw_cues:
+            if detail == "low" and raw_cues:
+                identity, _ = target.report_binding(metadata.audio_codec)
+                binding = identity or ""
+            else:
                 try:
-                    local_video = download_video(
-                        source,
-                        shared_media_dir(self.settings.cache_dir, source),
-                        ytdlp_bin=self.settings.ytdlp_bin,
-                        cookies_from_browser=self.settings.ytdlp_cookies_from_browser,
-                        runner=self.runner,
-                    )
-                    _backfill_metadata_from_local_file(
-                        metadata, local_video, ffprobe_bin=self.settings.ffprobe_bin, runner=self.runner
-                    )
+                    video = download_video(self.settings, source, target, self.runner, purpose="analysis",
+                                           source_codec=metadata.audio_codec)
+                    local_video, binding = video.path, video.identity
+                    _apply_probe(metadata, video.metadata)
                 except OperationInProgress:
                     raise
+                except MissingAudioTrack as exc:
+                    partial = True
+                    warnings.append(str(exc))
                 except Exception as exc:
-                    warnings.append(f"Skipped Tier-2 video download ({exc}); returning subtitle/metadata outline.")
+                    partial = True
+                    warnings.append(f"Skipped Tier-2 video download ({type(exc).__name__}). Returning a subtitle/metadata outline.")
         else:
-            local_video = Path(source).expanduser().resolve()
-            if not local_video.is_file():
-                raise FileNotFoundError(f"Local video file does not exist: {local_video}")
+            local_path = Path(source).expanduser().resolve()
+            if not local_path.is_file():
+                raise FileNotFoundError(f"Local video file does not exist: {local_path}")
             try:
-                metadata = probe_video(local_video, ffprobe_bin=self.settings.ffprobe_bin, runner=self.runner)
+                metadata = probe_video(local_path, ffprobe_bin=self.settings.ffprobe_bin, runner=self.runner)
+                local_video = local_path
             except Exception as exc:
-                warnings.append(f"ffprobe failed ({exc}); using minimal file metadata.")
+                # Low detail also supports a cached metadata/sidecar-only local report.
+                partial = detail != "low"
+                warnings.append(f"ffprobe failed ({exc}). Audio could not be confirmed.")
                 metadata = VideoMetadata(
-                    source=str(local_video),
+                    source=str(local_path),
                     source_type="local",
-                    title=local_video.stem,
-                    file_size_bytes=local_video.stat().st_size,
+                    title=local_path.stem,
+                    file_size_bytes=local_path.stat().st_size,
                     platform="local",
                 )
             uploads_root = (self.settings.cache_dir / "uploads").resolve(strict=False)
-            if local_video.is_relative_to(uploads_root):
-                allowed_sidecar_dirs = (local_video.parent,)
+            if local_path.is_relative_to(uploads_root):
+                allowed_sidecar_dirs = (local_path.parent,)
             else:
                 allowed_sidecar_dirs = self.settings.allowed_media_dirs
-            sidecars = find_sidecar_subtitles(local_video, allowed_dirs=allowed_sidecar_dirs)
+            sidecars = find_sidecar_subtitles(local_path, allowed_dirs=allowed_sidecar_dirs)
             if sidecars:
                 raw_cues = load_subtitle_file(sidecars[0])
             else:
@@ -583,16 +570,15 @@ class LocalFallbackEngine:
             )
 
         audio_events: list[AudioPeak] = []
-        music_overview = (
-            "Local acoustic-energy mode only: detects WAV loudness/silence shifts deterministically; "
-            "cannot identify BGM genre, instruments, mood, or distinguish pure music from speech without subtitles/Gemini."
-        )
+        audio_state = "no_audio" if local_video is not None and not metadata.has_audio else "not_analyzed"
+        music_overview = "No audio track." if audio_state == "no_audio" else "Audio was not analyzed."
         if local_video is not None and metadata.has_audio:
             wav_path = work_dir / "audio_16k.wav"
             try:
                 extract_audio_wav(local_video, wav_path, ffmpeg_bin=self.settings.ffmpeg_bin, runner=self.runner)
                 if wav_path.is_file():
                     env_result = analyze_wav_envelope(wav_path, subtitle_cues=cues)
+                    audio_state = "analyzed"
                     audio_events = env_result["events"]
                     music_overview = (
                         env_result["music_overview"]
@@ -600,8 +586,12 @@ class LocalFallbackEngine:
                     )
                     if metadata.duration_sec <= 0:
                         metadata.duration_sec = env_result["duration_sec"]
+                else:
+                    partial = True
+                    warnings.append("Audio extraction returned no file.")
             except Exception as exc:
-                warnings.append(f"Audio envelope analysis skipped: {exc}")
+                partial = True
+                warnings.append(f"Audio envelope analysis skipped ({type(exc).__name__}).")
             finally:
                 wav_path.unlink(missing_ok=True)
 
@@ -655,7 +645,7 @@ class LocalFallbackEngine:
                         end_sec=round(end_t, 2),
                         visual="Call zoom_in_frames(source, start_time, end_time) to view frames from this window.",
                         dialogue=dialogue_text or "[no subtitle/dialogue in this window]",
-                        bgm_and_audio=audio_note or "No sharp WAV loudness events flagged (acoustic energy only, no genre/mood classification).",
+                        bgm_and_audio=audio_note or ("No sharp WAV loudness events flagged." if audio_state == "analyzed" else music_overview),
                         tags=tags,
                     )
                 )
@@ -663,7 +653,8 @@ class LocalFallbackEngine:
 
         summary_bits = [
             f"Local offline analysis for '{metadata.title or source}' ({metadata.duration_sec:.1f}s).",
-            f"Extracted {len(cues)} cleaned subtitle cues and {len(audio_events)} WAV acoustic energy events.",
+            f"Extracted {len(cues)} cleaned subtitle cues.",
+            f"Detected {len(audio_events)} WAV acoustic energy events." if audio_state == "analyzed" else music_overview,
         ]
         if clip_window:
             summary_bits.append(f"Window: {clip_window}.")
@@ -684,4 +675,6 @@ class LocalFallbackEngine:
             media_resolution=media_resolution,
             clip_window=clip_window,
             capability_scope="local:deterministic_subtitles_and_acoustic_energy_only",
+            analysis_capture={"audio_analysis": audio_state, "partial": partial,
+                              **({"url_binding": binding} if target else {})},
         )

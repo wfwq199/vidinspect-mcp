@@ -92,8 +92,8 @@ class ServiceTests(unittest.TestCase):
                                "-Command", script], cwd=ROOT, capture_output=True, timeout=22, check=True)
         identity = json.loads(proc.stdout)
         self.assertEqual(identity["names"], TASK_NAMES)
-        self.assertEqual(TASK_NAMES, {"mcp": "VidInspect MCP Manager - MCP",
-                                      "tunnel": "VidInspect MCP Manager - Cloudflare"})
+        self.assertEqual(TASK_NAMES, {"mcp": "VidInspect Local - MCP",
+                                      "tunnel": "VidInspect Local - Cloudflare"})
         self.assertEqual(identity["marker"], "VidInspect MCP Manager managed task")
 
     def test_log_events_never_echo_request_material(self):
@@ -133,7 +133,7 @@ class ServiceTests(unittest.TestCase):
             state_before = state.read_bytes()
             source = "https://example.test/fixture"
             report.write_text(json.dumps({
-                "schema_version": 3, "cache_key": "fixture123", "source": source, "engine_used": "local",
+                "schema_version": 4, "cache_key": "fixture123", "source": source, "engine_used": "local",
                 "segments": [{"start_sec": 0, "end_sec": 3, "visual": "cached segment"}],
                 "metadata": {"source": source, "source_type": "url", "duration_sec": 3},
             }), encoding="utf-8")

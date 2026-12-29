@@ -126,10 +126,15 @@ def secure_staged_file(path: Path) -> None:
 
 
 def readable_media(path: Path) -> bool:
-    """Check access even for empty files. Preserve native error codes on Windows."""
+    """Check access even for empty files."""
+    return bool(read_media_bytes(path, 1))
+
+
+def read_media_bytes(path: Path, count: int) -> bytes:
+    """Use the same native sharing and reparse-point checks for cached media and proofs."""
     if os.name != "nt":
         with path.open("rb") as stream:
-            return bool(stream.read(1))
+            return stream.read(count)
 
     import pywintypes
     import win32con
@@ -144,7 +149,7 @@ def readable_media(path: Path) -> bool:
             info = win32file.GetFileInformationByHandle(handle)
             if info[0] & (win32con.FILE_ATTRIBUTE_REPARSE_POINT | win32con.FILE_ATTRIBUTE_DIRECTORY):
                 raise MediaCacheAccessDenied("unsafe_file")
-            return bool(win32file.ReadFile(handle, 1)[1])
+            return win32file.ReadFile(handle, count)[1]
         finally:
             handle.Close()
     except pywintypes.error as exc:

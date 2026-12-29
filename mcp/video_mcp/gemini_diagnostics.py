@@ -178,10 +178,15 @@ class Diagnostic:
     provider_max_fps: float | None = None
     provider_message: str = ""
 
-    def emit(self):
+    def emit(self, *, private=False):
         # The supervisor consumes this single line. Never serialize the exception itself.
         try:
-            print(EVENT_PREFIX + json.dumps(asdict(self), separators=(",", ":")), file=sys.stderr, flush=True)
+            if private:
+                fields = {k: getattr(self, k) for k in ("diagnostic_id", "stage", "exception_class",
+                          "http_status", "google_status", "profile", "attempt", "elapsed", "provider_max_fps")}
+            else:
+                fields = asdict(self)
+            print(EVENT_PREFIX + json.dumps(fields, separators=(",", ":")), file=sys.stderr, flush=True)
         except (OSError, ValueError):
             pass
 
@@ -219,7 +224,7 @@ class GeminiDiagnostics:
             elapsed=round(monotonic() - began, 3),
             occurred_at=datetime.now().astimezone().isoformat(timespec="milliseconds"),
         )
-        record.emit()
+        record.emit(private=self.usage is not None and self.usage.private)
         _log.debug(
             "Gemini diagnostic %s stage=%s profile=%s model=%s HTTP=%s",
             record.diagnostic_id, record.stage, record.profile, record.model, record.http_status,

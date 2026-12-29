@@ -19,8 +19,8 @@ $DataPath = if ($Config.data_dir) { Resolve-ManagerPath $Config.data_dir } else 
 $EntryPath = Join-Path $ManagerRoot 'manager.py'
 $TaskMarker = 'VidInspect MCP Manager managed task'
 $Tasks = [ordered]@{
-    mcp = 'VidInspect MCP Manager - MCP'
-    tunnel = 'VidInspect MCP Manager - Cloudflare'
+    mcp = 'VidInspect Local - MCP'
+    tunnel = 'VidInspect Local - Cloudflare'
 }
 function Get-ActionArguments([string] $Component) {
     return ('-B "{0}" --config "{1}" --run {2}' -f $EntryPath, $ConfigPath, $Component)

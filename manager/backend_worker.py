@@ -34,10 +34,7 @@ def analysis_preferences(operation, payload):
 def _video_error(operation, exc, fallback):
     if operation not in {"probe-video", "analyze", "keyframes"} or exc is None:
         return fallback
-    try:
-        from video_mcp.tool_diagnostics import outbound_hint
-    except ImportError:  # Older server installations have no proxy guidance.
-        return fallback
+    from video_mcp.tool_diagnostics import outbound_hint
     if getattr(exc, "video_stage", None) == "media_cache":
         if getattr(exc, "busy", False):
             return "视频缓存正被占用。请关闭占用该文件的程序，稍后手动再试。无需修改权限。"
@@ -59,6 +56,9 @@ def main():
     try:
         config = Config.load(args.config)
         sys.path.insert(1, str(config.project))
+        from video_mcp.config import use_project_settings
+
+        use_project_settings()
         payload = json.load(sys.stdin)
         if args.operation.startswith("model-"):
             from video_manager.model_admin import administer

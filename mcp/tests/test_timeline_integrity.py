@@ -194,9 +194,9 @@ def test_adaptive_preserves_raw_child_overrun_and_keeps_valid_window(tmp_path, m
         report.analysis_capture["timeline_validation"] = validate(report.segments,4,0,None)
         return report
     monkeypatch.setattr(service.gemini_engine,"analyze",part)
-    monkeypatch.setattr("video_mcp.media.probe_video",lambda *a,**kw:VideoMetadata("","local",duration_sec=20))
     monkeypatch.setattr(adaptive,"encode_clip",lambda *a:media)
     report = adaptive.analyze_adaptively(service.gemini_engine,str(media),tmp_path,
+             media=(media, VideoMetadata("","local",duration_sec=20)),
              analysis={"video_fps":2,"segment_duration_sec":4},
              model=LITE,focus="",start_sec=8,end_sec=16,request_receipts=[])
     assert [(s.start_sec,s.end_sec) for s in report.segments]==[(8,12)]

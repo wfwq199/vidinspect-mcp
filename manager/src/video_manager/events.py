@@ -23,7 +23,7 @@ STAGES = frozenset("""
 client_init files_upload files_poll files_delete client_close generate_content usage_ledger
 source_validation redirect_validation metadata_fetch media_download media_probe model_selection
 frame_extraction report_save report_render timestamp_validation timeline_validation tool_execution
-cache_identity cache_lookup media_cache segment_plan media_processing input_validation frame_sampling
+cache_identity cache_lookup media_cache segment_plan media_processing input_validation frame_sampling media_delivery
 """.split())
 GOOGLE_STATUSES = frozenset("""
 CANCELLED UNKNOWN INVALID_ARGUMENT DEADLINE_EXCEEDED NOT_FOUND ALREADY_EXISTS PERMISSION_DENIED
@@ -188,8 +188,57 @@ def cache_summary(fields):
     return " · ".join(parts)
 
 
+DELIVERY_PREFIX = "VIDEO_DELIVERY "
+DELIVERY_STAGES = frozenset("""
+starting stopped transport_error transport_warning tool report_request media_request media_ready issued
+request written interrupted failed range unissued missing
+""".split())
+
+
+def delivery_event(line):
+    """Keep only the fixed vocabulary, correlation IDs and transfer counters."""
+    if len(line) > 4096:
+        return None
+    try:
+        row = json.loads(line[len(DELIVERY_PREFIX):])
+        if not isinstance(row, dict) or row.get("stage") not in DELIVERY_STAGES:
+            return None
+        fields = {"stage": row["stage"]}
+        for key, allowed in (
+            ("engine", ("chatgpt", "local", "gemini")),
+            ("tool", ("inspect_video", "probe_video", "zoom_in_frames", "read_timeline_chunk", "get_video_analysis_progress")),
+            ("method", ("GET", "HEAD")),
+            ("error_code", ("MEDIA_DELIVERY_FAILED", "MEDIA_HTTP_403", "MEDIA_CACHE_ACCESS_DENIED",
+                            "MEDIA_FETCH_FAILED", "REQUEST_IN_PROGRESS", "INVALID_ARGUMENT",
+                            "PAID_AUTHORIZATION_REQUIRED", "FREE_OVERRIDE_AUTHORIZATION_REQUIRED",
+                            "MODEL_OVERRIDE_AUTHORIZATION_REQUIRED", "GEMINI_PROFILE_ERROR",
+                            "ACCESS_DENIED", "OS_ACCESS_DENIED", "OUTBOUND_TARGET_DENIED",
+                            "PLAN_PARAMETER_MISMATCH", "PLAN_NOT_FOUND", "PROFILE_POLICY_DENIED",
+                            "SEGMENT_INDEX_INVALID", "ANALYSIS_MODE_MISMATCH", "FORCE_REFRESH_NOT_ALLOWED",
+                            "MEDIA_ACCESS_CONTEXT_REQUIRED", "URL_PROBE_FAILED", "MEDIA_COMMAND_TIMEOUT",
+                            "TOOL_FAILED")),
+        ):
+            if row.get(key) in allowed:
+                fields[key] = row[key]
+        for key, size in (("diagnostic_id", 32), ("reference", 16)):
+            value = row.get(key)
+            if isinstance(value, str) and re.fullmatch(rf"[0-9a-f]{{{size}}}", value):
+                fields[key] = value
+        for key in ("status", "bytes", "elapsed_sec"):
+            if nonnegative(row.get(key)):
+                fields[key] = row[key]
+        for key in ("cache_hit", "explicit_engine"):
+            if type(row.get(key)) is bool:
+                fields[key] = row[key]
+        return DELIVERY_PREFIX + json.dumps(fields, separators=(",", ":"))
+    except (ValueError, TypeError, RecursionError):
+        return None
+
+
 def child_event(component: str, line: str) -> str | None:
     """Understand common events without copying raw lines, HTTP URLs or error bodies."""
+    if component == "mcp" and line.startswith(DELIVERY_PREFIX):
+        return delivery_event(line)
     if component == "mcp" and line.startswith(CACHE_PREFIX):
         fields = cache_fields(line)
         return CACHE_PREFIX + json.dumps(fields, separators=(",", ":")) if fields else None

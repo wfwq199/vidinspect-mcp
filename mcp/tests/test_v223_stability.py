@@ -15,13 +15,13 @@ from google import genai
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
-from conftest import await_analysis, task_outcome
+from conftest import await_analysis, fixture_download, task_outcome
 from test_v222_diagnostics import MODEL, prepare
 from video_mcp.cache import operation_lock
 from video_mcp.server import build_mcp_server, build_streamable_http_asgi_app
 from video_mcp.tool_diagnostics import OperationInProgress
 from video_mcp import url_fetcher
-from video_mcp.url_fetcher import download_video, shared_media_dir
+from video_mcp.url_fetcher import shared_media_dir
 
 
 @contextmanager
@@ -88,9 +88,13 @@ def test_long_analysis_returns_before_download_and_survives_disconnect(tmp_path,
         if "-o" in argv:
             media_calls.append("media_download")
             Path(argv[argv.index("-o") + 1]).write_bytes(b"fixture")
-            return CompletedProcess(argv, 0, "", "")
+            return CompletedProcess(argv, 0, source.rsplit("/", 1)[1] + '\t[{"acodec":"aac"}]\n', "")
         media_calls.append("media_probe")
-        return CompletedProcess(argv, 0, '{"format":{"duration":"1780.7"},"streams":[]}', "")
+        return CompletedProcess(argv, 0, json.dumps({
+            "format": {"duration": "1780.7"},
+            "streams": [{"codec_type": "video", "width": 640, "height": 360, "codec_name": "h264"},
+                        {"codec_type": "audio", "codec_name": "aac"}],
+        }), "")
 
     monkeypatch.setattr("video_mcp.service.validate_outbound_redirects", redirect)
     client.files.upload = upload
@@ -220,7 +224,7 @@ def test_ytdlp_runner_uses_same_network_policy(tmp_path, monkeypatch, custom):
     kwargs = {"runner": run} if custom else {}
     url = "https://example.test/video"
     url_fetcher.fetch_url_metadata_and_subtitles(url, None, **kwargs)
-    download_video(url, tmp_path, **kwargs)
+    fixture_download(url, tmp_path, **kwargs)
 
     assert checked == [True, True] and len(commands) == 2
     assert all(command[command.index("--proxy") + 1] == proxy_url for command in commands)
@@ -234,11 +238,11 @@ def test_failed_download_never_publishes_partial_and_signed_urls_are_isolated(tm
         Path(argv[argv.index("-o")+1]).write_bytes(b"partial")
         return CompletedProcess(argv, 1, "", "failed")
     with pytest.raises(RuntimeError):
-        download_video(url, directory, runner=bad)
+        fixture_download(url, directory, runner=bad)
     assert not (directory/"video_low.mp4").exists()
     with operation_lock(directory):
         with pytest.raises(OperationInProgress):
-            download_video(url, directory, runner=bad)
+            fixture_download(url, directory, runner=bad)
     assert shared_media_dir(tmp_path, url+"?token=a") != shared_media_dir(tmp_path, url+"?token=b")
 
 
@@ -287,7 +291,7 @@ def test_completed_alternate_container_keeps_its_extension(tmp_path, public_medi
         Path(argv[argv.index("-o")+1]).with_suffix(".webm").write_bytes(b"video")
         return CompletedProcess(argv, 0, "", "")
     for _ in range(2):
-        media = download_video("https://example.org/clip", tmp_path, runner=download)
+        media = fixture_download("https://example.org/clip", tmp_path, runner=download)
         assert media.name == "video_low.webm" and media.read_bytes() == b"video"
     assert len(calls) == 1
 

@@ -42,6 +42,21 @@ def test_manager_refuses_forged_or_sensitive_child_diagnostics():
             assert decoded.get(field) is None and str(value) not in json.dumps(decoded)
 
 
+def test_delivery_logs_keep_authorization_and_plan_codes_without_raw_errors(tmp_path):
+    from video_manager.events import DELIVERY_PREFIX, log_child
+    codes = ["FREE_OVERRIDE_AUTHORIZATION_REQUIRED", "MODEL_OVERRIDE_AUTHORIZATION_REQUIRED",
+             "ACCESS_DENIED", "PLAN_NOT_FOUND", "PLAN_PARAMETER_MISMATCH", "PROFILE_POLICY_DENIED",
+             "SEGMENT_INDEX_INVALID", "ANALYSIS_MODE_MISMATCH", "FORCE_REFRESH_NOT_ALLOWED"]
+    for code in [*codes, "DYNAMIC_SECRET"]:
+        log_child(tmp_path, "mcp", DELIVERY_PREFIX + json.dumps(dict(
+            stage="failed", error_code=code, diagnostic_id=BASE["diagnostic_id"], raw="SECRET_TRACE")))
+    log = (tmp_path/"logs/mcp.log").read_text(encoding="utf8")
+    assert "SECRET" not in log
+    records = [json.loads(json.loads(line)["event"][len(DELIVERY_PREFIX):]) for line in log.splitlines()]
+    assert [item.get("error_code") for item in records] == [*codes, None]
+    assert all(item["diagnostic_id"] == BASE["diagnostic_id"] for item in records)
+
+
 def test_manager_keeps_missing_transport_fields_null():
     event={**BASE,"exception_class":"ReadTimeout","http_status":None,"google_status":None,
            "request_id":None,"retry_after":None}

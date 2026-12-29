@@ -23,7 +23,9 @@ def setup(tmp_path, monkeypatch):
 
     def run(argv):
         if argv[0] == "ffprobe":
-            return CompletedProcess(argv, 0, '{"format":{"duration":5},"streams":[]}', "")
+            return CompletedProcess(argv, 0, '{"format":{"duration":5},"streams":['
+                '{"codec_type":"video","codec_name":"h264","width":160,"height":96},'
+                '{"codec_type":"audio","codec_name":"aac"}]}', "")
         Path(argv[argv.index("-o")+1]).write_bytes(b"sourceA")
         return CompletedProcess(argv, 0, "{}", "")
 
@@ -111,13 +113,15 @@ def test_t15_same_final_url_different_bytes(tmp_path, monkeypatch, public_media_
     with pytest.raises(WindowPlanError, match="changed"):
         svc.inspect_video(analysis_key=key, segment_index=3)
     assert len(seen) == 2
-    new_key = prepare(svc, short)
-    assert new_key != key
-    svc.inspect_video(analysis_key=new_key, segment_index=3)
-    assert seen[-1] == path.read_bytes()
+    # A replaced private file is untrusted. The origin still serves A, so resume A.
+    recovered = prepare(svc, short)
+    assert recovered == key
+    assert svc.inspect_video(analysis_key=key, segment_index=1)["cache_hit"]
+    svc.inspect_video(analysis_key=key, segment_index=3)
+    assert seen == [b"sourceA"] * 3 and path.read_bytes() != seen[-1]
     redirect.side_effect = AssertionError("No preflight on report read")
     assert svc.read_timeline_chunk(report["cache_key"])["summary"].endswith("saved result")
-    assert svc.get_video_analysis_progress(key)["pending_windows"] == 1
+    assert svc.get_video_analysis_progress(key)["pending_windows"] == 0
 
 
 def test_t18_changed_while_cutting_is_not_sent(tmp_path, monkeypatch):

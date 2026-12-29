@@ -33,6 +33,10 @@ def failure_id(exc):
     return value
 
 
+class DeliveryError(RuntimeError):
+    video_stage = "media_delivery"
+
+
 class OperationInProgress(RuntimeError):
     pass
 
@@ -233,7 +237,8 @@ def tool_error(exc, source=None):
     from .gemini_profiles import ModelOverrideAuthorizationRequired, PaidAuthorizationRequired, ProfileError
     from .processes import MediaCommandTimeout
     from .security import OutboundTargetDenied
-    from .url_fetcher import MediaAccessContextRequired, MediaCacheAccessDenied, MediaHTTPForbidden
+    from .url_fetcher import (MediaAccessContextRequired, MediaCacheAccessDenied, MediaHTTPForbidden,
+                              MediaQualificationError, MissingAudioTrack)
 
     location = failure_stage(exc)
     event_id = failure_id(exc)
@@ -291,9 +296,6 @@ def tool_error(exc, source=None):
     elif isinstance(exc, OperationInProgress):
         code, message = "REQUEST_IN_PROGRESS", "Another request is working on the same cached resource."
         action, retryable = "Wait for completion and retry without force_refresh.", True
-    elif location == "source_validation" and isinstance(source, str) and re.fullmatch(r"BV[A-Za-z0-9]{10}", source.strip()):
-        code, message = "INVALID_SOURCE", "A bare BV identifier requires a full Bilibili video URL."
-        action = "Provide the full HTTPS video link."
     elif location in {"redirect_validation", "source_validation"} and isinstance(exc.__cause__, OSError):
         code, message = "URL_PROBE_FAILED", "The server could not complete the outbound URL check."
         action, retryable = "Check network reachability and try the original public link again.", True
@@ -308,10 +310,19 @@ def tool_error(exc, source=None):
         action = "Check the source URL or the configured access policy."
     elif isinstance(exc, MediaAccessContextRequired):
         code, message = "MEDIA_ACCESS_CONTEXT_REQUIRED", "The platform extractor reported that fresh cookies are required."
-        action = "Verify the configured authorized access or use a private video upload."
+        action = "Check whether the original link is available with the configured access."
     elif isinstance(exc, MediaHTTPForbidden):
         code, message = "MEDIA_HTTP_403", "The media extractor reported HTTP 403 Forbidden."
-        action = "Verify access to the original link or use a private video upload."
+        action = "Verify that the source permits access to the original link."
+    elif isinstance(exc, MissingAudioTrack):
+        code, message = "MEDIA_DELIVERY_FAILED", str(exc)
+        action = ("Generation did not start for this submission. Check saved windows and usage first. "
+                  "Retry the source or prepare the plan again when audio or silence can be confirmed. "
+                  "Do not replay a Paid request automatically.")
+    elif isinstance(exc, MediaQualificationError) or location == "media_delivery":
+        code = "MEDIA_DELIVERY_FAILED"
+        message = str(exc) if isinstance(exc, DeliveryError) else "Could not prepare the file for delivery."
+        action = "Check media compatibility and availability. Do not switch engines automatically."
     elif location in {"media_download", "metadata_fetch"}:
         code, message = "MEDIA_FETCH_FAILED", "Media retrieval failed during " + location + "."
         action = "Verify the original link and its availability to the configured downloader."
