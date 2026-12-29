@@ -256,8 +256,12 @@ class ManagerKeyFormatTests(TestCase):
                 self.assertTrue(sd.GetSecurityDescriptorControl()[0] & security.SE_DACL_PROTECTED)
             dacl = sd.GetSecurityDescriptorDacl()
             # Windows may label an effective ACE as inherited after replacement.
-            return [(kind, flags & ~security.INHERITED_ACE, mask, sid)
-                    for (kind, flags), mask, sid in (dacl.GetAce(i) for i in range(dacl.GetAceCount()))]
+            rights = [(kind, flags & ~security.INHERITED_ACE, mask, security.ConvertSidToStringSid(sid))
+                      for (kind, flags), mask, sid in (dacl.GetAce(i) for i in range(dacl.GetAceCount()))]
+            # Ignore duplicate grants only for allow-only ACLs. Keep mixed ACLs in full order.
+            if all(entry[0] == security.ACCESS_ALLOWED_ACE_TYPE for entry in rights):
+                rights = list(dict.fromkeys(rights))
+            return rights
 
         with TemporaryDirectory() as temporary, patch("video_manager.model_admin.test_profile_key"):
             project = Path(temporary)

@@ -452,6 +452,9 @@ def test_setup_active_configuration_and_permissions(tmp_path, monkeypatch, restr
         rights = [(kind, mask, security.ConvertSidToStringSid(sid))
                   for (kind, flags), mask, sid in (acl.GetAce(i) for i in range(acl.GetAceCount()))
                   if not flags & 8]  # INHERIT_ONLY_ACE
+        # ReplaceFile can repeat identical inherited grants on Windows runners.
+        if all(entry[0] == security.ACCESS_ALLOWED_ACE_TYPE for entry in rights):
+            rights = list(dict.fromkeys(rights))
         return bool(sd.GetSecurityDescriptorControl()[0] & security.SE_DACL_PROTECTED), rights
     initial = permissions()
     clean = {k: v for k, v in os.environ.items() if not k.startswith("VIDEO_MCP_")}
