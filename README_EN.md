@@ -4,47 +4,48 @@
 
 [简体中文](README.md) · English · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
 
-**Analyze videos, build timelines and inspect keyframes with your preferred AI assistant.** Use VidInspect MCP [locally](#connect-a-local-mcp-client) with Claude Desktop, Claude Code, Codex, Cursor and Antigravity, or [remotely](mcp/README.md#remote-access) with ChatGPT and other MCP clients.
+**Use your AI assistant to explore videos, build timelines and inspect keyframes.** [Connect locally](#connect-a-local-mcp-client) with Codex, Claude Desktop, Claude Code, Cursor or Antigravity. On Windows, you can also use [Manager](#windows-manager) on its own.
 
-**Extract frames without a Gemini key.** Give your assistant a video URL or local file. Ask it to pull frames by timestamp, build a timeline from subtitles and audio features or find a saved report. Enable Gemini when you want to analyze visuals, speech and music together.
+[Install with an AI agent](#install-with-an-ai-agent) · [Manual setup](#get-the-source-and-dependencies) · [Watch in ChatGPT](docs/chat-delivery.md#english) · [Choose a workflow](#choose-how-to-use-it)
 
-**Send a BV ID in Chat** (experimental). A [dedicated OAuth endpoint](docs/chat-delivery.md#english) can deliver a public Bilibili video to the current model for viewing and listening when the client provides video tools. A one-time request for local analysis or Gemini leaves subsequent defaults unchanged. Fresh installs start with delivery off.
+## What's new in v2.0.0
 
-When local analysis returns `result_status=partial`, read the outline and warnings in the response. For background work, use the original `task_id`. A partial outline has no report key and uses only subtitles from this attempt. Downloaded videos without audio remain available for frame extraction. Full analysis and native delivery require an audio track or confirmed source silence. Saved windows remain readable. New work on a window requires an eligible copy of the original content. If the binding breaks, rebuild the plan with the same link and parameters to recover progress for identical content. If the video was cleaned up, the latest confirmed digest and matching analysis settings still identify the saved report. A cache hit does not check for remote changes. See [result recovery](docs/chat-delivery.md#recovery-and-revocation).
+**Connect ChatGPT without owning a domain.** The V2 [Tailscale Funnel guide](docs/chat-delivery.md#english) explains how to use a dedicated Tailscale node to give VidInspect a public HTTPS address. No domain purchase or Cloudflare setup is required. Keep the host online while using VidInspect and authorize ChatGPT through OAuth.
 
-Reading by key returns the saved report. Analysis by URL checks the configured access context and the locally known copy. A repaired soundtrack or a replacement video can produce a separate report. Switching or clearing the browser setting may require one fresh download. If the audio declarations conflicted, retry through the same entry point after recovery. Free and Paid both honor disabling a Profile or model before submission. Check receipts and completed windows before retrying because a request already sent may incur usage.
+**There are now two ways to use a Bilibili BV ID.**
+
+- **Use the ID directly with the standard tools.** v1.0.1 required a full URL. You can now send the full BV ID to find reports, extract frames or request an analysis. Try “Show me the frame at 10 seconds. What does the text on screen say?” Frame extraction needs no Gemini key.
+- **Let ChatGPT watch and listen directly (experimental).** Set the [dedicated endpoint](docs/chat-delivery.md#english) to deliver video by default. Send just the BV ID to a model with native video tools, or ask “In the first 30 seconds, what action coincides with the music stopping?” You don't need a Gemini key or a manual download or upload. For a specific part, send the full URL with `?p=2`, for example. Delivery is disabled by default. It requires a compatible public video available without signing in.
+
+**What if a long video is interrupted?** On the dedicated endpoint, a download can resume in chunks while the link is valid. VidInspect instructs the model to listen in batches, track which intervals it actually received and fill only the gaps. A successful tool call alone cannot establish full audio coverage.
+
+| Situation | What v2.0.0 does |
+| --- | --- |
+| The video at a URL changes | Once VidInspect detects a replacement, it stops returning the old report for the new video. After video cleanup, a complete digest of the latest known content and matching access and analysis settings can still identify the saved report. Cache hits don’t check the website for changes. |
+| A long analysis stops between segments | Read the completed segments directly. If the file is gone, rebuild the plan with the original URL and settings. Resume once an eligible copy with identical content and matching access settings is available. |
+| A download lacks audio | Unless the source is confirmed silent, frames remain available but new Gemini analysis and direct delivery stop. Retry the same request once the audio is restored. |
+| You disable a profile or model while a job waits | VidInspect rechecks the Free or Paid profile and model before upload and generation. Requests already sent may incur charges. Check progress and usage before retrying. |
+| Saving remote authorization fails | OAuth registrations and token updates take effect only after a successful save. On a write failure, the service reports an error and existing valid grants still work. |
+
+**Coming from v1.0.1? Install V2 in a new directory.** Keep your old installation to read past reports. Reconnect the clients you need and configure keys only if required. V2 does not import earlier grants, reports, segment plans or usage records. [Full changelog](CHANGELOG.md) · [Report reuse and recovery](docs/chat-delivery.md#recovery-and-revocation)
 
 ## Install with an AI agent
 
-If the user has chosen native viewing, follow the [dedicated setup guide](docs/chat-delivery.md#english). Set up a separate connection and OAuth for this project. Reuse them on restart. Run environment checks locally. The extra loopback listener cannot issue uploads in this configuration. See [recovery and revocation](docs/chat-delivery.md#recovery-and-revocation) for the scope of a reset. Uploads, settings and the environment tool are absent on that listener. The standard instructions below apply to existing installations.
-
-Send the repository link and “Install this for me” to an agent that can run commands on your computer, such as Codex, Claude Code or Cursor. Or copy this sentence.
+Send this to an agent that can run commands on your computer. If you have a specific goal, add it, for example “Windows Manager only” or “Let ChatGPT watch public Bilibili videos directly.”
 
 ~~~text
-Follow the AI setup guide at https://github.com/wfwq199/vidinspect-mcp/blob/main/README_EN.md to install and test VidInspect MCP, then help me decide whether to add Gemini and remote access.
+Install VidInspect MCP and verify it works by following https://github.com/wfwq199/vidinspect-mcp/blob/main/README_EN.md
 ~~~
 
-- **Local tools** need no key or domain. Extract frames, read existing subtitles and measure changes in volume. The local engine cannot interpret speech without subtitles or identify music.
-- **Gemini analysis** requires a key but no domain. It can combine visuals, speech, tone and music in a report. Available models and free quotas depend on your project.
-- **Remote access** is independent of Gemini. A stable HTTPS endpoint and authentication are needed for the remote setup described here, including ChatGPT.
-
-**For the installing agent** — Follow the checklist even if the user only sends the repository URL and asks for installation. Frame extraction is the first check. Explain what works and what remains, then offer the next steps without asking the user to find another prompt. If they explicitly want local frames only, go straight to the usage example after verification. [Manual installation](#get-the-source-and-dependencies)
+A simple install request starts with local frame extraction on a synthetic clip. No key or domain is needed. The local engine can also read available subtitles and measure volume changes. Choose Gemini for reports that interpret speech without subtitles. Remote access is a separate option.
 
 <details>
 <summary>Agent checklist (no need to copy)</summary>
 
-1. **Install separately.** Verify the SHA-256 of the source bundle and extract it to a new directory. Use a fresh `mcp/.env`, Manager configuration, cache and client connection. Leave other installations, credentials, grants and reports alone. Paid starts disabled. The local ledger tracks only this instance, even when several installations share a billing project.
-2. **Configure locally.** Follow the [installation steps](#get-the-source-and-dependencies) for Python, FFmpeg, ffprobe and `mcp/.venv`. On Windows, check Tkinter, configure [Manager](#windows-manager) and create a desktop shortcut to `manager/start-manager.cmd`. If the client supports local MCP, back up its settings and [add vidinspect_local](#connect-a-local-mcp-client) using absolute paths. Keep other servers intact.
-3. **Verify frames.** Run `vidinspect-check --strict`. Use FFmpeg to create a six-second clip in a separate directory with changing visuals and a tone. Add a short phrase using local speech synthesis if available. Avoid private videos. In the client, call `check_environment`, then `zoom_in_frames` with `pad_sec=0`. Verify a grid of four frames from the first five seconds. For Manager alone, use 关键帧 (Keyframes).
-4. **If a reload is needed**, explain how to reload or restart. An SDK check can verify the server while the client remains unverified. Replace the placeholder with the actual path and give the user this sentence for a new chat:
-   > I've restarted. Continue the setup at https://github.com/wfwq199/vidinspect-mcp/blob/main/README_EN.md. Run VidInspect's `check_environment`, then test `zoom_in_frames` on `<absolute path to test clip>`. Help me decide whether to add Gemini and remote access.
-5. **Offer analysis.** Report the installation path, launch steps, test clip path and verified results. If only frames were tested, say audiovisual understanding is unverified. Ask “Do you want to analyze speech without subtitles, music and visuals together? I can help set up Gemini Free or keep just the local tools.” If accepted, follow the Gemini section below. Otherwise skip it. Check existing settings first and preserve keys and project defaults.
-6. **Confirm where to use it.** If the user hasn't said, ask “Will you use it only on this computer, or also remotely from ChatGPT?” Remote access also works with the local engine. Follow the remote guide below only if requested. Skip questions already answered.
-
-**Finish with one example the user can try.** Choose one that matches what you verified and fill in the actual test clip path. For Manager alone, show the equivalent steps in the app.
-
-- Local frames verified — “Extract four frames from the first five seconds of `<absolute path to test clip>` with `pad_sec=0` and describe what changes. Don't call Gemini.”
-- Gemini verified — “Read the saved report for `<absolute path to test clip>` and describe how the visuals and sound change over time. Don't submit a new analysis.”
+1. **Follow the stated goal.** Use the [manual setup](#get-the-source-and-dependencies) to prepare a separate directory, virtual environment and `mcp/.env`. Verify SHA-256 when using a release asset. Preserve other installations and connections. Choose a distinct V2 name if an entry already exists. Leave public access, paid usage and desktop shortcuts off unless requested.
+2. **Configure only the requested interface.** For a known local client, back up its configuration and [add vidinspect_local](#connect-a-local-mcp-client). Skip client setup for [Manager](#windows-manager) alone and desktop setup for CLI use. For direct viewing in ChatGPT, follow the [dedicated setup and verification guide](docs/chat-delivery.md#english).
+3. **Test local features.** Run `vidinspect-check --strict`. Use FFmpeg to create a six-second test clip with changing visuals and a tone. In the local client call `check_environment`, then `zoom_in_frames` with `pad_sec=0`. Check the four-frame grid from the first five seconds. For Manager alone, use 关键帧 (Keyframes). If the client is unknown or needs a reload, you can test with the SDK. Mark the client as unverified and avoid guessing its settings.
+4. **Report what worked.** Include the install path, how to start it, verified capabilities and one example with the actual path. If a reload is needed, fill in the actual path in the verification prompt. For manual steps such as entering a passcode, checking free quota or authorizing in a browser, show the user where to act and ask them to reply when ready to resume verification. Say when only frame extraction was tested. Mention optional features once without prompting for each one.
 
 </details>
 
@@ -75,29 +76,23 @@ For a 503, offer to wait or use another model with free quota in my project. Wai
 </details>
 
 <details>
-<summary><strong>Optional · Connect from ChatGPT</strong> (online host, stable HTTPS address and authentication required)</summary>
+<summary><strong>Optional · Connect from ChatGPT</strong> (online host, stable HTTPS address and OAuth required)</summary>
 
-Check [OpenAI's custom MCP guide](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt) and your account and workspace permissions first. Keep the computer running MCP online.
+Check [account and workspace support for MCP](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt). Explain public exposure, data access and shutdown before obtaining approval to deploy. Forward only the authenticated service, disable remote access to local files and set the passcode locally.
 
-**Want to use your phone?** Add and authorize the connection on the web first. On your phone, open a new chat in the same account and workspace and ask “Use VidInspect to call `check_environment` and show me the results.” An environment report from the tool confirms mobile access for your setup.
+- **For direct viewing of public BV videos**, use the [dedicated endpoint](docs/chat-delivery.md#english). Reuse a suitable HTTPS origin or try a dedicated Tailscale Funnel without your own domain. Recovery after a restart has yet to be verified for the Funnel example in the guide. `setup_chat.py` only writes configuration. Start the service and forwarding separately. Run `vidinspect-check --check-chat --json`, then connect ChatGPT to the corresponding `/mcp` URL and authorize with OAuth.
+- **For reports, frames or upload tools**, use the [standard remote endpoint](mcp/README.md#remote-access). Cloudflare is optional if you already have HTTPS. [Publishing a fixed Cloudflare Tunnel address](https://developers.cloudflare.com/tunnel/get-started/) requires a domain connected to Cloudflare. When using [Manager scheduled tasks](manager/README.md#计划任务), avoid installing a duplicate service.
 
-- If you already have a suitable HTTPS endpoint, Cloudflare is optional. [Publishing a fixed address through Cloudflare Tunnel](https://developers.cloudflare.com/tunnel/get-started/) requires a domain connected to Cloudflare. A subdomain of an existing domain works.
+**Test in the actual client.** Call `check_environment` on the standard endpoint. The dedicated endpoint has five tools and omits environment checks and uploads. For a public video with audio, ask the model to describe a scene and the sound at that moment. `media_ready` only confirms availability. Without a sample, call `probe_video(source="BV1aB3cD5eF7", history_only=true)`. Even an empty list confirms that the query worked, but it doesn't test playback. For mobile use, repeat the appropriate test in a new chat under the same account and workspace.
+
+<details>
+<summary>Cloudflare troubleshooting</summary>
+
 - [Quick Tunnels](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/) require no domain but assign random addresses and lack SSE support. Use them only for temporary testing.
 
 When using Windows Manager, skip `cloudflared service install`. If **Continue** is disabled, check that the tunnel has connected. For an existing tunnel, use [Routes → Add route → Published application](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/get-started/create-remote-tunnel/) to set the subdomain. Check the service and metrics ports separately.
 
-~~~text
-Help me connect VidInspect MCP to ChatGPT using the Remote access section in mcp/README.md.
-First confirm that my account can add a custom MCP server. Check my existing HTTPS endpoint and host.
-If I need Cloudflare Tunnel, list the domain, account and possible costs. Do not buy anything or expose a service yet.
-Explain the deployment, what data it can access and how to turn it off. Wait for my approval before deployment.
-If Manager runs the tunnel, avoid installing a second system service. Stop only this setup’s temporary processes before starting scheduled tasks.
-Use OAuth and HTTPS, keep outbound checks enabled, disable remote access to local files
-and never forward an unauthenticated port. Guide me through setting the passcode locally. Keep credentials out of chat.
-Give me the correct /mcp URL. Walk me through authorization on ChatGPT web and call check_environment.
-Confirm connectivity only after a tool response. If I want mobile access, help me test it separately.
-Report anything you could not verify.
-~~~
+</details>
 
 </details>
 
@@ -111,6 +106,7 @@ Local connections use STDIO and require no domain, public endpoint or OpenAI API
 | Build a timeline from subtitles and audio features | No | Local MCP with the local engine |
 | Analyze video and audio together | Yes | Local MCP with Gemini |
 | Use the Windows desktop app | Only for video analysis, optional for frame previews and exports | Standalone [Manager](manager/README.md) with a Chinese interface |
+| Watch and listen to a public BV video in ChatGPT | No | [Dedicated endpoint](docs/chat-delivery.md#english) with HTTPS, OAuth and native video tools. Tailscale Funnel works without your own domain. |
 | Connect a remote client such as ChatGPT | Depends on the engine | [Remote access](mcp/README.md#remote-access) requires a reachable HTTPS endpoint and authentication |
 
 Local frame extraction does not call Gemini. Your client may send frames to its own cloud model. Check how it handles images before sharing private media. Video URLs may require downloads.
@@ -201,7 +197,7 @@ args = ["C:/path/to/mcp/stdio_server.py"]
 Replace both paths as described above and run this command in the project where you want to use VidInspect.
 
 ~~~sh
-claude mcp add --transport stdio vidinspect -- "C:/path/to/mcp/.venv/Scripts/python.exe" "C:/path/to/mcp/stdio_server.py"
+claude mcp add --transport stdio vidinspect_local -- "C:/path/to/mcp/.venv/Scripts/python.exe" "C:/path/to/mcp/stdio_server.py"
 ~~~
 
 Save and restart the client. Ask your assistant to call `check_environment`. An environment report confirms the connection. If the tool is missing, check the [client configuration and working directory](mcp/README.md#connection-and-privacy).
@@ -248,7 +244,7 @@ See [proxy selection and troubleshooting](mcp/README.md#video-proxy-and-dns). Sh
 
 ## Eight tools
 
-The table describes the original mode. The dedicated Chat endpoint exposes only analysis, probe, progress, report reading and frame extraction.
+Local and standard remote connections list all eight tools. The dedicated Chat endpoint exposes only analysis, probe, progress, report reading and frame extraction. It delivers video through `inspect_video`.
 
 | Tool | Use |
 |---|---|
@@ -272,10 +268,13 @@ flowchart LR
     B --> E[Gemini video and audio]
     D --> C
     E --> C
+    B -->|Dedicated endpoint, public BV| F[Current model watches and listens]
 ~~~
 
 ## Privacy and costs
 
+- Within one trusted V2 project, Manager, local MCP and the remote service can share Gemini settings, paid budgets and a usage ledger. Manager keeps its own video cache. Separate installations have separate ledgers even when they use the same billing project.
+- Direct viewing gives the client access to the whole video, even for a question about one scene. Anyone with the temporary link can download the full file for five minutes. Keep the link private.
 - Gemini receives submitted media. Only share authorized content. Use separate Free and Paid projects. Paid starts disabled and requires explicit approval. Estimated costs and budget thresholds cannot guarantee a billing ceiling.
 - Authorized users sharing a cache can discover previous reports by URL. Isolate caches by trust group. Keep URL checks and authentication enabled. Never expose the optional unauthenticated loopback listener.
 - Check the original task and billing records before retrying. Keep credentials, private upload links, reports and ledgers out of public issues.

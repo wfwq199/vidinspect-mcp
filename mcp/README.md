@@ -1,4 +1,4 @@
-# VidInspect MCP 1.0.1
+# VidInspect MCP 2.0.0
 
 VidInspect MCP serves eight video tools by default over STDIO and Streamable HTTP. Gemini analyzes images and native audio. The local engine uses subtitles and audio energy without sending video to Gemini. A URL can still require network access. For frame evidence, read the actual decoded frames with `zoom_in_frames`.
 

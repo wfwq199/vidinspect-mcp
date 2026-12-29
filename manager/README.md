@@ -1,4 +1,4 @@
-# VidInspect MCP Manager 1.0.1
+# VidInspect MCP Manager 2.0.0
 
 Windows 桌面管理器可以独立分析视频，也可以管理 MCP 和 Cloudflare Tunnel 的计划任务。Setup 包提供管理器、脚本和说明，Source 包还包含管理器测试。两个包都需要另行准备配套的 MCP 项目和 Python 环境。
 
